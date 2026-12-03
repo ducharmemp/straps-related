@@ -1,0 +1,232 @@
+local root = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h")
+local core = vim.env.STRAPS_ROOT or root .. "/../straps"
+vim.opt.rtp:prepend(core)
+vim.opt.rtp:prepend(root)
+package.path = root .. "/lua/?.lua;" .. root .. "/lua/?/init.lua;" .. core .. "/lua/?.lua;" .. core .. "/lua/?/init.lua;" .. package.path
+local assertions = 0
+local function check(value, message)
+  assertions = assertions + 1
+  if tonumber(vim.env.STRAPS_RELATED_INVERT) == assertions then
+    value, message = not value, "COUNTERFACTUAL=" .. assertions .. ": " .. message
+  end
+  assert(value, message)
+end
+local registry = require("straps.registry")
+require("straps").setup({})
+local plugin = require("straps_related")
+local hooks = require("straps_related.hooks")
+local paths = require("straps_related.paths")
+local original_store = package.loaded["straps_related.store"]
+local base = vim.fn.tempname()
+local original_cwd = vim.fn.getcwd()
+local project, ctx, commits, queries, rows, buffer
+local function read(path, context, ok)
+  return hooks.after_tool("read_file", { path = path }, "original", ok ~= false, context or ctx)
+end
+local function save(path, context) hooks.after_write(path, context or ctx) end
+local function file(name)
+  vim.fn.writefile({ "content" }, project .. "/" .. name)
+  return project .. "/" .. name
+end
+
+before_each(function()
+  vim.fn.mkdir(base .. "/project/.git", "p")
+  project = vim.uv.fs_realpath(base .. "/project")
+  vim.cmd.cd(vim.fn.fnameescape(project))
+  for _, name in ipairs({ "target", "peer", "other", "fourth", 'quoted"name' }) do file(name) end
+  buffer = vim.api.nvim_create_buf(false, true)
+  vim.b[buffer].straps_session = true
+  registry.ensure_scope(buffer)
+  ctx = { bufnr = buffer, cancelled = function() return false end }
+  commits, queries, rows = {}, {}, {}
+  package.loaded["straps_related.store"] = {
+    commit = function(p, targets) commits[#commits + 1] = { root = p, targets = vim.deepcopy(targets) } end,
+    query = function(p, target) queries[#queries + 1] = { p, target }; return 4, rows end,
+  }
+  plugin.setup()
+  hooks.start(ctx)
+end)
+
+after_each(function()
+  hooks.finish(ctx, "error")
+  vim.api.nvim_buf_delete(buffer, { force = true })
+  package.loaded["straps_related.store"] = original_store
+  vim.cmd.cd(vim.fn.fnameescape(original_cwd))
+  vim.fn.delete(base, "rf")
+end)
+
+it("validates trusted idempotent setup without replacing existing hooks", function()
+  local base_hook = registry.get("hook.after_write")
+  local entry = registry.get("hook.after_tool.related")
+  plugin.setup({ limit = 1 })
+  check(plugin.config().limit == 1 and plugin.status().registered, "limit/status unavailable")
+  check(vim.deep_equal(entry, registry.get("hook.after_tool.related")), "setup duplicated subscriber")
+  check(vim.deep_equal(base_hook, registry.get("hook.after_write")), "setup replaced base hook")
+  for _, value in ipairs({ 0, 4, 1.5, "3", math.huge }) do
+    check(not pcall(plugin.setup, { limit = value }), "invalid limit accepted")
+  end
+  check(not pcall(plugin.setup, { unknown = true }), "unknown setting accepted")
+  local previous = registry.set_active_scope(buffer)
+  local ok = pcall(plugin.setup)
+  registry.set_active_scope(previous)
+  check(not ok, "session setup accepted")
+end)
+
+it("collects directed per-save operation counts with write priority and no read inflation", function()
+  read("peer")
+  read("peer")
+  read("target")
+  save("target")
+  save("peer")
+  save("target")
+  check(#commits == 0, "committed before finish")
+  hooks.finish(ctx, "ok")
+  local targets = commits[1].targets
+  check(commits[1].root == project and targets.target.writes == 2, "target save count wrong")
+  check(targets.target.edges.peer.reads == 1 and targets.target.edges.peer.writes == 1, "peer operation counts wrong")
+  check(targets.target.edges.target == nil and targets.peer.edges.target.writes == 1, "directed/self edge wrong")
+end)
+
+it("uses shared parallel contexts but isolates full runs and sessions", function()
+  local child = { bufnr = buffer, cancelled = ctx.cancelled }
+  read("peer", child)
+  save("target", child)
+  hooks.finish(child, "ok")
+  check(#commits == 0, "parallel child closed run")
+  hooks.finish(ctx, "ok")
+  check(#commits == 1 and commits[1].targets.target.edges.peer.reads == 1, "parallel access lost")
+  hooks.start(ctx)
+  save("other")
+  hooks.finish(ctx, "ok")
+  check(next(commits[2].targets.other.edges) == nil, "prior run access leaked")
+end)
+
+it("discards unsuccessful endings and ignores failed reads", function()
+  for _, reason in ipairs({ "cancelled", "error", "max_turns", "blank", "stalled" }) do
+    hooks.start(ctx)
+    read("peer")
+    save("target")
+    hooks.finish(ctx, reason)
+  end
+  check(#commits == 0, "unsuccessful run committed")
+  hooks.start(ctx)
+  read("peer", nil, false)
+  save("target")
+  hooks.finish(ctx, "ok")
+  check(next(commits[1].targets.target.edges) == nil, "failed read learned")
+end)
+
+it("appends quoted historical counts once after nonempty results and excludes seen paths", function()
+  read("target")
+  rows = { { path = "peer", reads = 2, writes = 1 }, { path = 'quoted"name', reads = 0, writes = 2 },
+    { path = "other", reads = 2, writes = 0 }, { path = "fourth", reads = 2, writes = 0 } }
+  read("peer")
+  local result = read("target")
+  check(result and result:sub(1, 8) == "original" and result:find("Historical", 1, true), "original result/history absent")
+  check(result:find('"quoted\\"name" reads=0 writes=2', 1, true) ~= nil, "path was not JSON quoted")
+  check(not result:find('"peer"', 1, true) and result:find('"other"', 1, true), "seen filtering changed")
+  check(read("target") == nil, "footer repeated after nonempty result")
+  check(#result - #"original" <= 384, "footer exceeds byte bound")
+end)
+
+it("caps paths and bytes without learning suggestions", function()
+  local long = string.rep("x", 240)
+  file(long)
+  rows = { { path = long, reads = 2, writes = 0 }, { path = "peer", reads = 2, writes = 0 },
+    { path = "other", reads = 2, writes = 0 }, { path = "fourth", reads = 2, writes = 0 } }
+  plugin.setup({ limit = 1 })
+  local result = read("target")
+  check(result and #result - #"original" <= 384, "byte budget violated")
+  check(select(2, result:gsub("reads=", "")) == 1, "limit exceeded")
+  save("other")
+  hooks.finish(ctx, "ok")
+  check(commits[1].targets.other.edges.target.reads == 1 and commits[1].targets.other.edges[long] == nil, "hint learned as access")
+end)
+
+it("canonicalizes existing files and excludes unsafe outside and missing candidates", function()
+  local outside = base .. "/outside"
+  vim.fn.writefile({ "outside" }, outside)
+  vim.uv.fs_symlink(project .. "/peer", project .. "/alias")
+  vim.uv.fs_symlink(outside, project .. "/escape")
+  check(paths.resolve(project, "./alias", project) == "peer", "symlink identity differs")
+  for _, path in ipairs({ "missing", "escape", outside, "bad\nname", "file://peer", "." }) do
+    check(paths.resolve(project, path, project) == nil, "unsafe path accepted")
+  end
+  rows = { { path = "missing", reads = 3, writes = 0 }, { path = "escape", reads = 3, writes = 0 },
+    { path = "target", reads = 3, writes = 0 }, { path = "peer", reads = 1, writes = 0 } }
+  check(read("target") == nil, "unsafe or unsupported candidate displayed")
+end)
+
+it("retains only the last 32 distinct accesses and abandons runaway turns", function()
+  for i = 1, 33 do file("file" .. i); read("file" .. i) end
+  save("target")
+  hooks.finish(ctx, "ok")
+  local edges = commits[1].targets.target.edges
+  check(vim.tbl_count(edges) == 32 and edges.file1 == nil and edges.file33.reads == 1, "recent window wrong")
+  hooks.start(ctx)
+  for i = 1, 257 do file("file" .. i); read("file" .. i) end
+  save("target")
+  hooks.finish(ctx, "ok")
+  check(#commits == 1, "runaway turn committed")
+end)
+
+it("suppresses contextual cancelled and changed-directory contexts", function()
+  local contextual = require("straps.contextual")
+  local original = contextual.status
+  contextual.status = function() return { status = "active" } end
+  read("peer")
+  check(#queries == 0, "contextual context queried")
+  contextual.status = original
+  hooks.start(ctx)
+  local previous = ctx.cancelled
+  ctx.cancelled = function() return true end
+  read("peer")
+  check(#queries == 0, "cancelled context queried")
+  ctx.cancelled = previous
+  hooks.start(ctx)
+  vim.fn.mkdir(project .. "/nested", "p")
+  vim.cmd.cd(vim.fn.fnameescape(project .. "/nested"))
+  save(project .. "/target")
+  hooks.finish(ctx, "ok")
+  check(#commits == 0, "changed cwd committed")
+end)
+
+it("suppresses restricted unknown and child contexts", function()
+  registry.grant(buffer, "spawn:gated")
+  hooks.start(ctx)
+  read("peer")
+  save("target")
+  hooks.finish(ctx, "ok")
+  check(#queries == 0 and #commits == 0, "restricted context observed")
+  local other = vim.api.nvim_create_buf(false, true)
+  local unknown = { bufnr = other, cancelled = ctx.cancelled }
+  hooks.start(unknown)
+  read("peer", unknown)
+  check(#queries == 0, "unknown context queried")
+  vim.b[other].straps_session = true
+  registry.ensure_scope(other, buffer)
+  hooks.start(unknown)
+  read("peer", unknown)
+  check(#queries == 0, "spawned child queried")
+  vim.api.nvim_buf_delete(other, { force = true })
+end)
+
+it("fails closed on policy lookup errors, guards and storage failures", function()
+  local saved = registry.guard_entries
+  registry.guard_entries = function() return { { name = "hook.guard.custom" } } end
+  read("peer")
+  check(#queries == 0, "custom guard context queried")
+  registry.guard_entries = function() error("unknown policy") end
+  hooks.start(ctx)
+  read("peer")
+  check(#queries == 0, "unknown policy queried")
+  registry.guard_entries = saved
+  hooks.start(ctx)
+  package.loaded["straps_related.store"].query = function() error("storage unavailable") end
+  check(pcall(read, "peer"), "storage query broke read")
+  save("target")
+  package.loaded["straps_related.store"].commit = function() error("storage unavailable") end
+  check(pcall(hooks.finish, ctx, "ok"), "storage commit broke finish")
+end)
+
+teardown(function() print("\nASSERTIONS=" .. assertions) end)
