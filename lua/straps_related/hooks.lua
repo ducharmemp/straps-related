@@ -11,7 +11,6 @@ local function eligible(ctx)
   local registry = require("straps.registry")
   local parent, exists = registry.scope_parent(buf)
   if not exists or parent ~= nil or registry.granted(buf)["spawn:gated"] then return false end
-  if #registry.guard_entries() ~= 0 then return false end
   if require("straps.contextual").status(buf) ~= nil or require("straps.authorization").snapshot(buf) ~= nil then return false end
   return ctx.cancelled() == false
 end

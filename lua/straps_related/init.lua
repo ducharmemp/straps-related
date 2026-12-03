@@ -4,11 +4,11 @@ local config
 
 function M.setup(value)
   assert(value == nil or type(value) == "table", "straps-related: setup options must be a table")
-  local candidate = { limit = 3 }
+  local candidate = { limit = 5 }
   for key, item in pairs(value or {}) do
     assert(key == "limit", "straps-related: unknown option " .. tostring(key))
-    assert(type(item) == "number" and item % 1 == 0 and item >= 1 and item <= 3,
-      "straps-related: limit must be an integer from 1 to 3")
+    assert(type(item) == "number" and item % 1 == 0 and item >= 1 and item <= 5,
+      "straps-related: limit must be an integer from 1 to 5")
     candidate.limit = item
   end
   local registry = require("straps.registry")

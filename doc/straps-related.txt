@@ -7,10 +7,10 @@ authorization APIs, and libsqlite3. The flake pins compatible Straps revision
 c13b6781b40f4e7cb64b0c7dec63ff7c5abb148e. Call from trusted configuration after
 straps setup:
 >
-    require('straps_related').setup({limit=3})
+    require('straps_related').setup({limit=5})
 <
-Requiring the module does not enable it. limit must be an integer from 1 to 3;
-the default is 3. The Nix package declares Straps as a plugin dependency and
+Requiring the module does not enable it. limit must be an integer from 1 to 5;
+the default is 5. The Nix package declares Straps as a plugin dependency and
 supplies an absolute SQLite library path. Other installations use the sqlite3 shared library name.
 Set STRAPS_RELATED_SQLITE_LIB to override that library path before setup.
 
@@ -19,7 +19,7 @@ NIXVIM                                                   *straps-related-nixvim*
 Import both straps.nixvimModules.default and
 straps-related.nixvimModules.default. Enable plugins.straps.enable and
 plugins.straps-related.enable. plugins.straps-related.settings defaults to
-{ limit = 3; } and passes options to setup.
+{ limit = 5; } and passes options to setup.
 
 HINTS                                                    *straps-related-hints*
 
@@ -27,11 +27,12 @@ History retains 64 completed writing turns per project. Before each write,
 the plugin takes the last 32 distinct accesses in that turn and associates
 those paths with the write target. A candidate
 needs evidence from at least two prior writing turns. Ranking counts distinct
-read-only and write association turns, weighted 1:2. Each source receives hints once per turn, capped at three hints
+read-only and write association turns, weighted 1:2. Each source receives hints once per turn, capped at five hints
 and 384 bytes. The limit option requests a hint count within the maximum.
 
 Hints contain untrusted paths. They do not read those files or grant access.
 Restricted contexts and store failures suppress learning and hints.
+Registered guards, including the classifier guard, do not suppress eligible sessions.
 
 STORAGE                                                  *straps-related-storage*
 

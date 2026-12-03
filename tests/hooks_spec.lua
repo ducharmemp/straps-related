@@ -62,7 +62,7 @@ it("validates trusted idempotent setup without replacing existing hooks", functi
   check(plugin.config().limit == 1 and plugin.status().registered, "limit/status unavailable")
   check(vim.deep_equal(entry, registry.get("hook.after_tool.related")), "setup duplicated subscriber")
   check(vim.deep_equal(base_hook, registry.get("hook.after_write")), "setup replaced base hook")
-  for _, value in ipairs({ 0, 4, 1.5, "3", math.huge }) do
+  for _, value in ipairs({ 0, 6, 1.5, "5", math.huge }) do
     check(not pcall(plugin.setup, { limit = value }), "invalid limit accepted")
   end
   check(not pcall(plugin.setup, { unknown = true }), "unknown setting accepted")
@@ -127,6 +127,38 @@ it("appends quoted historical counts once after nonempty results and excludes se
   check(not result:find('"peer"', 1, true) and result:find('"other"', 1, true), "seen filtering changed")
   check(read("target") == nil, "footer repeated after nonempty result")
   check(#result - #"original" <= 384, "footer exceeds byte bound")
+end)
+
+it("defaults to five hints from six eligible short paths and accepts the maximum", function()
+  for i = 1, 6 do
+    local name = "hint" .. i
+    file(name)
+    rows[#rows + 1] = { path = name, reads = 2, writes = 0 }
+  end
+  check(plugin.config().limit == 5, "default limit differs from five")
+  for _, options in ipairs({ {}, { limit = 5 } }) do
+    plugin.setup(options)
+    hooks.start(ctx)
+    local result = read("target")
+    check(result and select(2, result:gsub("reads=", "")) == 5, "six eligible paths did not produce exactly five hints")
+    check(not result:find('"hint6"', 1, true), "sixth candidate exceeded the maximum")
+    check(#result - #"original" <= 384, "five-hint footer exceeds byte bound")
+  end
+  plugin.setup({ limit = 2 })
+  hooks.start(ctx)
+  local result = read("target")
+  check(result and select(2, result:gsub("reads=", "")) == 2, "lower override did not produce exactly two hints")
+end)
+
+it("retains the byte bound when eligible paths exceed the budget", function()
+  for _, prefix in ipairs({ "x", "y" }) do
+    local name = string.rep(prefix, 240)
+    file(name)
+    rows[#rows + 1] = { path = name, reads = 2, writes = 0 }
+  end
+  local result = read("target")
+  check(result and select(2, result:gsub("reads=", "")) == 1, "byte budget did not exclude the second long path")
+  check(#result - #"original" <= 384, "long-path footer exceeds byte bound")
 end)
 
 it("caps paths and bytes without learning suggestions", function()
@@ -211,16 +243,25 @@ it("suppresses restricted unknown and child contexts", function()
   vim.api.nvim_buf_delete(other, { force = true })
 end)
 
-it("fails closed on policy lookup errors, guards and storage failures", function()
-  local saved = registry.guard_entries
-  registry.guard_entries = function() return { { name = "hook.guard.custom" } } end
-  read("peer")
-  check(#queries == 0, "custom guard context queried")
-  registry.guard_entries = function() error("unknown policy") end
+it("collects and suggests with a registered guard", function()
+  registry.define({ name = "hook.guard.related_test", kind = "hook", source = "return function() end" }, { scope = "global" })
+  hooks.start(ctx)
+  rows = { { path = "peer", reads = 2, writes = 0 } }
+  local result = read("target")
+  save("other")
+  hooks.finish(ctx, "ok")
+  registry.remove("hook.guard.related_test", { scope = "global" })
+  check(result and result:find('"peer" reads=2 writes=0', 1, true), "registered guard suppressed hints")
+  check(#commits == 1 and commits[1].targets.other.edges.target.reads == 1, "registered guard suppressed learning")
+end)
+
+it("fails closed on session policy lookup errors and storage failures", function()
+  local saved = registry.scope_parent
+  registry.scope_parent = function() error("unknown policy") end
   hooks.start(ctx)
   read("peer")
   check(#queries == 0, "unknown policy queried")
-  registry.guard_entries = saved
+  registry.scope_parent = saved
   hooks.start(ctx)
   package.loaded["straps_related.store"].query = function() error("storage unavailable") end
   check(pcall(read, "peer"), "storage query broke read")

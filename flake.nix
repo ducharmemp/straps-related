@@ -39,7 +39,7 @@
           options.plugins.straps-related = {
             enable = lib.mkEnableOption "project-local file associations for straps";
             package = lib.mkOption { type = lib.types.package; default = mkPlugin pkgs; description = "The straps-related plugin package."; };
-            settings = lib.mkOption { type = with lib.types; attrsOf anything; default = { limit = 3; }; description = "Options passed to require('straps_related').setup()."; };
+            settings = lib.mkOption { type = with lib.types; attrsOf anything; default = { limit = 5; }; description = "Options passed to require('straps_related').setup()."; };
           };
           config = lib.mkIf cfg.enable {
             extraPlugins = [ cfg.package ];
@@ -51,7 +51,7 @@
       mkTrynix = pkgs: pkgs.wrapNeovimUnstable pkgs.neovim-unwrapped {
         plugins = [ strapsFlake.packages.${pkgs.stdenv.hostPlatform.system}.default (mkPlugin pkgs) ];
         waylandSupport = false;
-        luaRcContent = ''require("straps").setup({}) require("straps_related").setup({limit=3})'';
+        luaRcContent = ''require("straps").setup({}) require("straps_related").setup({limit=5})'';
         wrapperArgs = [ "--prefix" "PATH" ":" (lib.makeBinPath [ pkgs.curl pkgs.ripgrep ]) ];
       };
     in {
@@ -78,13 +78,12 @@
             imports = [ strapsFlake.nixvimModules.default module ];
             plugins.straps.enable = true;
             plugins.straps-related.enable = true;
-            plugins.straps-related.settings.limit = 3;
             nixpkgs.source = nixpkgs;
           };
         in pkgs.runCommand "straps-related-nixvim-startup" { nativeBuildInputs = [ editor ]; } ''
           export HOME="$TMPDIR/home"
           mkdir -p "$HOME"
-          nvim --headless -c 'lua local ok, err = pcall(function() assert(require("straps_related").config().limit == 3); assert(require("straps.registry").get("hook.after_tool.related")) end); if not ok then print(err); vim.cmd("cquit 1") end' -c 'qa!'
+          nvim --headless -c 'lua local ok, err = pcall(function() assert(require("straps_related").config().limit == 5); assert(require("straps.registry").get("hook.after_tool.related")) end); if not ok then print(err); vim.cmd("cquit 1") end' -c 'qa!'
           touch "$out"
         '';
       });

@@ -4,11 +4,11 @@ The plugin learns project-local file associations from completed writing turns. 
 
 ## Activation and boundaries
 
-Trusted configuration calls `require('straps_related').setup({limit=3})` after Straps setup. Requiring the module alone leaves the plugin inactive. Runtime hooks observe successful file accesses and completed turns. Restricted contexts suppress collection and lookup. Storage errors suppress plugin behavior instead of failing the underlying tool.
+Trusted configuration calls `require('straps_related').setup({limit=5})` after Straps setup. Requiring the module alone leaves the plugin inactive. Runtime hooks observe successful file accesses and completed turns. Restricted contexts suppress collection and lookup. Guard registration, including the classifier guard, does not suppress eligible sessions. Storage errors suppress plugin behavior instead of failing the underlying tool.
 
 ## History and ranking
 
-Each project retains 64 completed writing turns. Each write associates its target with the last 32 distinct prior accesses in that turn. A candidate requires evidence from at least two prior writing turns. Ranking counts distinct turns with read-only and write associations, weighted 1:2. Hint output contains at most three paths and 384 bytes, once per source per turn. These bounds keep file associations separate from transcript content.
+Each project retains 64 completed writing turns. Each write associates its target with the last 32 distinct prior accesses in that turn. A candidate requires evidence from at least two prior writing turns. Ranking counts distinct turns with read-only and write associations, weighted 1:2. Hint output contains at most five paths and 384 bytes, once per source per turn. These bounds keep file associations separate from transcript content.
 
 ## Persistence
 
