@@ -67,8 +67,9 @@ local function validate(targets)
     for key in pairs(record) do
       if key ~= 'writes' and key ~= 'edges' then error('straps-related: invalid target field') end
     end
-    count(record.writes, true)
+    count(record.writes, false)
     if type(record.edges) ~= 'table' or getmetatable(record.edges) then error('straps-related: invalid edges') end
+    if record.writes == 0 and next(record.edges) == nil then error('straps-related: empty target') end
     total, size = total + 1, size + 1
     for other, edge in pairs(record.edges) do
       relative(other)

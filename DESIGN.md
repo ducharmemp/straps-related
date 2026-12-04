@@ -1,6 +1,6 @@
 # Design
 
-The plugin learns project-local file associations from completed writing turns. It appends bounded path hints to later file-read results without reading the hinted files or changing permissions.
+The plugin learns project-local file associations from completed runs with a saved write or a successful read and eligible glob matches. It appends bounded path hints to later file-read results without reading the hinted files or changing permissions.
 
 ## Activation and boundaries
 
@@ -8,7 +8,7 @@ Trusted configuration calls `require('straps_related').setup({limit=5})` after S
 
 ## History and ranking
 
-Each project retains 64 completed writing turns. Each write associates its target with the last 32 distinct prior accesses in that turn. A candidate requires evidence from at least two prior writing turns. Ranking counts distinct turns with read-only and write associations, weighted 1:2. Hint output contains at most five paths and 384 bytes, once per source per turn. These bounds keep file associations separate from transcript content.
+Each project retains 64 completed association turns across both saved writes and read/glob associations. Each write associates its target with the last 32 distinct prior direct accesses in that turn. Each successful default read adds associations from its file to the eligible peers discovered by default glob in the same turn, regardless of call order. A glob alone creates no edges. The plugin records up to 500 distinct glob peers per turn and gives saved-write associations priority at the storage limit. A candidate requires evidence from at least two prior association turns. Ranking counts distinct turns with read-only and write associations, weighted 1:2. Hint output contains at most five paths and 384 bytes, once per source per turn. These bounds keep file associations separate from transcript content.
 
 ## Persistence
 

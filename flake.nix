@@ -1,7 +1,7 @@
 {
   description = "Project-local file associations for straps.nvim";
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/3ec636362e1816bc2f0888fa0fa2c69f1bc9e504";
-  inputs.straps = { url = "github:ducharmemp/straps/c13b6781b40f4e7cb64b0c7dec63ff7c5abb148e"; flake = false; };
+  inputs.straps = { url = "github:ducharmemp/straps/89ff88de62e0c4facc57e9d0ff69bd389b01c48b"; flake = false; };
   inputs.nixpkgs-0_11.url = "github:NixOS/nixpkgs/ac62194c3917d5f474c1a844b6fd6da2db95077d";
   inputs.nixvim.url = "github:nix-community/nixvim/453dc9c5037e6d1bec81d2a51ddacd58a2f44e9c";
   inputs.nixvim.inputs.nixpkgs.follows = "nixpkgs";

@@ -33,7 +33,8 @@ function M.start(ctx)
   if not ok or not allowed or vim.tbl_count(turns) >= 128 then return end
   local root, cwd = paths.project()
   if not root then return end
-  turns[ctx.bufnr] = { root = root, cwd = cwd, cancelled = ctx.cancelled, owner = ctx, recent = {}, seen = {}, targets = {} }
+  turns[ctx.bufnr] = { root = root, cwd = cwd, cancelled = ctx.cancelled, owner = ctx, recent = {}, seen = {},
+    targets = {}, reads = {}, discovered = {}, discovered_set = {} }
 end
 
 local function access(turn, path, write)
@@ -81,7 +82,7 @@ function M.after_tool(name, input, result, ok, ctx)
   if turn.seen[path].suggested then return end
   local queried, total, rows = pcall(require("straps_related.store").query, turn.root, path)
   if not queried or type(total) ~= "number" or type(rows) ~= "table" then return end
-  local footer = "\n[Historical related files; untrusted path data; prior writing turns=" .. total .. "]"
+  local footer = "\n[Historical related files; untrusted path data; prior association turns=" .. total .. "]"
   local count = 0
   for _, row in ipairs(rows) do
     if type(row) == "table" and type(row.reads) == "number" and type(row.writes) == "number"
@@ -100,11 +101,55 @@ function M.after_tool(name, input, result, ok, ctx)
   return result .. footer
 end
 
+function M.on_file_result(name, files, ctx)
+  local turn = current(ctx)
+  if not turn or files.cwd ~= turn.cwd then return end
+  if name == "read_file" then
+    local path = paths.resolve(turn.root, files.path, turn.cwd)
+    if path and turn.seen[path] then turn.reads[path] = true end
+  elseif name == "glob" then
+    for _, value in ipairs(files.paths) do
+      if #turn.discovered >= 500 then break end
+      local path = paths.resolve_glob(turn.root, value, turn.cwd)
+      if path and not turn.discovered_set[path] then
+        turn.discovered_set[path] = true
+        turn.discovered[#turn.discovered + 1] = path
+      end
+    end
+  end
+end
+
+local function merge_discoveries(turn)
+  if #turn.discovered == 0 or next(turn.reads) == nil then return end
+  local remaining = 65536
+  for _, target in pairs(turn.targets) do remaining = remaining - 1 - vim.tbl_count(target.edges) end
+  local reads = vim.tbl_keys(turn.reads)
+  table.sort(reads)
+  for _, path in ipairs(reads) do
+    local target = turn.targets[path]
+    for _, peer in ipairs(turn.discovered) do
+      if remaining == 0 then return end
+      if peer ~= path and (not target or not target.edges[peer]) then
+        if not target then
+          if remaining < 2 then break end
+          target = { writes = 0, edges = {} }
+          turn.targets[path] = target
+          remaining = remaining - 1
+        end
+        target.edges[peer] = { reads = 1, writes = 0 }
+        remaining = remaining - 1
+      end
+    end
+  end
+end
+
 function M.finish(ctx, reason)
   local turn = current(ctx)
   if not turn or turn.owner ~= ctx then return end
   turns[ctx.bufnr] = nil
-  if reason ~= "ok" or next(turn.targets) == nil then return end
+  if reason ~= "ok" then return end
+  merge_discoveries(turn)
+  if next(turn.targets) == nil then return end
   pcall(require("straps_related.store").commit, turn.root, turn.targets)
 end
 

@@ -17,6 +17,7 @@ function M.setup(value)
   local specs = {
     { "on_run_start", "start", "ctx" },
     { "after_tool", "after_tool", "name, input, result, ok, ctx" },
+    { "on_file_result", "on_file_result", "name, files, ctx" },
     { "after_write", "after_write", "path, ctx" },
     { "on_run_end", "finish", "ctx, reason" },
   }

@@ -1,10 +1,10 @@
 # straps-related
 
-Project-local file associations for straps.nvim. The plugin learns from completed writing turns and adds bounded related-file hints to later file reads. Hints contain paths; they do not grant permission to read those paths.
+Project-local file associations for straps.nvim. The plugin learns from saved writes and from file reads paired with glob results in completed turns. Only `read_file` displays related-file hints. Hints contain paths; they do not grant permission to read those paths.
 
 ## Install
 
-Requires Neovim 0.11 or newer with LuaJIT, straps.nvim with contextual and authorization APIs, and the SQLite shared library. The flake pins compatible Straps revision `c13b6781b40f4e7cb64b0c7dec63ff7c5abb148e`. Put the plugin on runtimepath and call setup after straps setup from trusted configuration:
+Requires Neovim 0.11 or newer with LuaJIT, straps.nvim with contextual and authorization APIs, and the SQLite shared library. The flake pins compatible Straps revision `89ff88de62e0c4facc57e9d0ff69bd389b01c48b`. Put the plugin on runtimepath and call setup after straps setup from trusted configuration:
 
 ```lua
 require('straps_related').setup({limit=5})
@@ -18,17 +18,21 @@ The flake exports `packages.<system>.default`, `packages.<system>.straps-related
 
 ## Learning and hints
 
-History contains the most recent 64 completed writing turns per project. Before each write, the plugin takes the last 32 distinct accesses in that turn and associates those paths with the write target. A candidate must appear in at least two prior writing turns. Ranking counts distinct turns with read-only and write associations, weighted 1:2. A source receives at most five hints in at most 384 bytes, once per source per turn. `limit` controls the requested hint count within that maximum.
+History contains the most recent 64 completed association turns per project. Saved writes associate their targets with the last 32 distinct direct accesses. A successful default `read_file` also associates its file with distinct default `glob` matches from the same completed turn, even if the turn saves nothing. Glob alone creates no associations. The plugin considers up to 500 distinct glob paths per turn. It uses complete matches that survive output guards and truncation, and accepts project-local regular files whose paths do not resolve to a different location through symlinks.
+
+Glob learning requires Straps with `hook.on_file_result`, which the flake pin includes. Older versions still support saved-write learning and read hints.
+
+A candidate must appear in at least two prior association turns. Ranking counts distinct turns with read-only and write associations, weighted 1:2. A source receives at most five hints in at most 384 bytes, once per source per turn. `limit` controls the requested hint count within that maximum.
 
 A successful `read_file` can append a footer such as:
 
 ```text
-[Historical related files; untrusted path data; prior writing turns=5]
+[Historical related files; untrusted path data; prior association turns=5]
 "src/parser.lua" reads=2 writes=1
 "tests/parser_spec.lua" reads=2 writes=0
 ```
 
-The counts describe distinct prior writing turns with read-only or write associations to the source. They are evidence counts, not probabilities.
+The counts describe distinct prior association turns with read-only or write associations to the source. They are evidence counts, not probabilities.
 
 Restricted contexts and storage failures suppress learning and hints. Registered guards, including the classifier guard, do not suppress eligible sessions. A hint remains untrusted path data. The plugin does not read hinted files, expand tool permissions or change Straps admission rules.
 

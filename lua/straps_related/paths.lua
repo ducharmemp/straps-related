@@ -26,8 +26,23 @@ function M.resolve(root, path, cwd)
   local stat = vim.uv.fs_stat(real)
   if not stat or stat.type ~= "file" then return end
   local relative = real:sub(#root + 2)
-  if not M.safe(relative) then return end
+  if not M.safe(relative) or relative:find("\\", 1, true) then return end
   return relative
+end
+
+function M.resolve_glob(root, path, cwd)
+  if not M.safe(path) or path:find("\\", 1, true) or path:match("^%a[%w+.-]*://") then return end
+  local absolute = path:sub(1, 1) == "/" and path or cwd .. "/" .. path
+  local components = {}
+  for part in absolute:gmatch("[^/]+") do
+    if part == ".." then return end
+    if part ~= "." then components[#components + 1] = part end
+  end
+  local literal = "/" .. table.concat(components, "/")
+  if literal:sub(1, #root + 1) ~= root .. "/" or vim.uv.fs_realpath(absolute) ~= literal then return end
+  local stat = vim.uv.fs_stat(literal)
+  local relative = literal:sub(#root + 2)
+  if stat and stat.type == "file" and M.safe(relative) then return relative end
 end
 
 return M

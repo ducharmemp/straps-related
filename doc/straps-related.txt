@@ -4,7 +4,7 @@ SETUP                                                    *straps-related*
 
 Requires Neovim >= 0.11 with LuaJIT, straps.nvim with contextual and
 authorization APIs, and libsqlite3. The flake pins compatible Straps revision
-c13b6781b40f4e7cb64b0c7dec63ff7c5abb148e. Call from trusted configuration after
+89ff88de62e0c4facc57e9d0ff69bd389b01c48b. Call from trusted configuration after
 straps setup:
 >
     require('straps_related').setup({limit=5})
@@ -23,10 +23,15 @@ plugins.straps-related.enable. plugins.straps-related.settings defaults to
 
 HINTS                                                    *straps-related-hints*
 
-History retains 64 completed writing turns per project. Before each write,
-the plugin takes the last 32 distinct accesses in that turn and associates
-those paths with the write target. A candidate
-needs evidence from at least two prior writing turns. Ranking counts distinct
+History retains 64 completed association turns per project. Each saved write
+associates its target with the last 32 distinct direct accesses. Each successful
+default read_file associates its file with up to 500 distinct project-local
+regular files discovered by default glob in the same turn. No save is required
+for those associations. The plugin uses complete glob matches that survive
+output guards and truncation. Glob displays no hints. Glob learning requires
+Straps with hook.on_file_result, which the flake pin includes. Older versions
+still support saved-write learning and read hints. A candidate needs evidence from at least two prior
+association turns. Ranking counts distinct
 read-only and write association turns, weighted 1:2. Each source receives hints once per turn, capped at five hints
 and 384 bytes. The limit option requests a hint count within the maximum.
 

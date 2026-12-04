@@ -1,5 +1,5 @@
 local root = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h")
-local core = vim.env.STRAPS_ROOT or root .. "/../straps"
+local core = vim.fn.fnamemodify(vim.env.STRAPS_ROOT or root .. "/../straps", ":p")
 vim.opt.rtp:prepend(core)
 vim.opt.rtp:prepend(root)
 package.path = root .. "/lua/?.lua;" .. root .. "/lua/?/init.lua;" .. core .. "/lua/?.lua;"
@@ -43,6 +43,15 @@ return function(_, ctx)
   return { stop_reason = "end_turn", content = { { type = "text", text = "integration complete" } } }
 end
 ]=] })
+registry.define({ name = "hook.guard.integration", kind = "hook", source = [=[
+return function(op, name, _, _, _, ctx)
+  if op ~= "after" then return end
+  local fixture = _G.related_integration.scripts[ctx.bufnr]
+  local replacement = fixture.filtered and fixture.filtered[name]
+  if replacement == false then return false, "fixture withheld" end
+  return replacement
+end
+]=] })
 registry.define({ name = "hook.after_tool.integration", kind = "hook", source = [=[
 return function(name, input, result, ok, ctx)
   local results = _G.related_integration.results[ctx.bufnr]
@@ -82,7 +91,8 @@ end
 local function run(batches, options)
   options = options or {}
   local buffer = options.buffer or state.new_session()
-  _G.related_integration.scripts[buffer] = { batches = batches, index = 0, ending = options.ending, inspect = options.inspect }
+  _G.related_integration.scripts[buffer] = { batches = batches, index = 0, ending = options.ending,
+    inspect = options.inspect, filtered = options.filtered }
   _G.related_integration.results[buffer] = {}
   _G.related_integration.endings[buffer] = nil
   state.append(buffer, "user", nil, "Exercise related files integration " .. call_id)
@@ -202,6 +212,97 @@ it("tracks parallel read contexts and isolates separate sessions in one project"
   local other, third = find(rows, "other.txt"), find(rows, "third.txt")
   check(total == 4 and other and other.reads == 2 and third and third.reads == 2, "parallel read context lost evidence")
 end)
+
+local function glob(pattern)
+  return tool("glob", { pattern = pattern })
+end
+
+local function final_result(buffer, id)
+  for _, message in ipairs(state.parse(buffer).messages) do
+    for _, part in ipairs(message.content) do
+      if part.type == "tool_result" and part.tool_use_id == id then return part end
+    end
+  end
+end
+
+if loop.observes_file_results then
+  it("learns glob peers for a read without a saved write or peer-to-peer edges", function()
+    local path = project()
+    run({ glob("*.txt") })
+    local total = query(path)
+    check(total == 0, "glob alone committed history")
+    local batch = glob("*.txt")
+    vim.list_extend(batch, read("target.txt"))
+    local buffer = run({ batch })
+    local output = final_result(buffer, batch[1].id)
+    check(output and output.content == "other.txt\ntarget.txt\nthird.txt", "glob result changed or gained hints")
+    local _, first = run({ read("target.txt") })
+    check(not first[1].result:find("Historical related files", 1, true), "one turn displayed hints")
+    run({ read("target.txt"), glob("*.txt") })
+    local rows
+    total, rows = query(path)
+    check(total == 2 and #rows == 2 and find(rows, "other.txt").reads == 2 and find(rows, "third.txt").reads == 2,
+      "read anchor did not learn both peers across two turns")
+    check(query(path, "other.txt") == 0 and query(path, "third.txt") == 0, "glob peers became association targets")
+    local _, result = run({ read("target.txt") })
+    check(result[1].result:find('"other.txt" reads=2 writes=0', 1, true), "read_file did not display learned evidence")
+  end)
+
+  it("excludes filtered, injected, blocked, and unsafe glob paths", function()
+    local path = project()
+    vim.fn.writefile({}, path .. "/injected.data")
+    assert(vim.uv.fs_symlink(path .. "/third.txt", path .. "/alias.txt"))
+    vim.fn.writefile({}, path .. "/bad\\name.txt")
+    for _ = 1, 2 do
+      local call = glob("*.txt")
+      local buffer = run({ call, read("target.txt") }, {
+        filtered = { glob = "other.txt\nalias.txt\nbad\\name.txt\ninjected.data" },
+      })
+      local output = final_result(buffer, call[1].id)
+      check(output and output.content == "other.txt\nalias.txt\nbad\\name.txt\ninjected.data", "guard did not replace glob result")
+    end
+    local total, rows = query(path)
+    check(total == 2 and #rows == 1 and find(rows, "other.txt").reads == 2, "filtered or unsafe glob rows entered history")
+    local blocked = glob("*.txt")
+    local buffer = run({ blocked, read("target.txt") }, { filtered = { glob = false } })
+    check(final_result(buffer, blocked[1].id).is_error and query(path) == 2, "withheld glob result contributed history")
+    run({ glob("*.txt"), read("target.txt") }, { filtered = { read_file = false } })
+    check(query(path) == 2, "withheld read became a discovery target")
+    run({ glob("*.txt"), read("target.txt") }, { ending = "cancelled" })
+    check(query(path) == 2, "cancelled run committed discoveries")
+  end)
+
+  it("excludes byte-truncated matches and preserves complete rows in mixed batches", function()
+    local path = project()
+    vim.fn.writefile({}, path .. "/a.txt")
+    vim.fn.writefile({}, path .. "/b-long.txt")
+    vim.fn.writefile({}, path .. "/b")
+    local original = straps.config.max_tool_result_bytes
+    straps.config.max_tool_result_bytes = #"a.txt\nb"
+    local ok, err = pcall(function()
+      for _ = 1, 2 do
+        local batch = glob("*.txt")
+        vim.list_extend(batch, write("third.txt"))
+        local buffer = run({ batch, read("target.txt") })
+        local output = final_result(buffer, batch[1].id)
+        check(output and output.content:sub(1, 8) == "a.txt\nb\n", "test did not cut a glob row at an existing filename")
+      end
+    end)
+    straps.config.max_tool_result_bytes = original
+    assert(ok, err)
+    local total, rows = query(path)
+    check(total == 2 and #rows == 1 and find(rows, "a.txt").reads == 2, "byte-truncated row became evidence")
+  end)
+
+  it("learns all 500 displayed entries from a capped glob", function()
+    local path = project()
+    for i = 1, 501 do vim.fn.writefile({}, ("match-%03d.lua"):format(i)) end
+    for _ = 1, 2 do run({ glob("*.lua"), read("target.txt") }) end
+    local total, rows = query(path)
+    check(total == 2 and #rows == 500 and find(rows, "match-500.lua") and not find(rows, "match-501.lua"),
+      "glob discovery lost displayed matches or learned a capped match")
+  end)
+end
 
 it("preserves concurrent commits from separate headless Neovim processes", function()
   local path = project()
