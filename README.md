@@ -18,6 +18,29 @@ For Nixvim, import `straps.nixvimModules.default` and `straps-related.nixvimModu
 
 The flake's per-system outputs (`packages`, `devShells`, `checks`) cover `x86_64-linux`, `aarch64-linux` and `aarch64-darwin`. The flake exports `packages.<system>.default`, `packages.<system>.straps-related`, `packages.<system>.trynix`, `overlays.default`, `nixvimModules.default` and `nixvimModules.straps-related`.
 
+## Optional semantic search
+
+For Straps users searching by English description, `semantic_search` returns up to five saved Lua files with chunk start lines. **Run `:StrapsRelatedIndex` in the project before searching.** The plugin leaves search disabled unless you supply all three absolute paths below.
+
+Build the helper with `nix build path:.#semantic -o result-semantic`. Without Nix, use an executable wrapper that runs `python3 -I /absolute/path/to/semantic.py "$@"` with NumPy, tokenizers and ONNX Runtime installed and ripgrep on PATH. Download the [CodeRankEmbed ONNX conversion](https://huggingface.co/lprevelige/coderankembed-onnx-q8/resolve/7c302e61252ffabafa18da5f21e092b989835c34/onnx/model.onnx) and [tokenizer](https://huggingface.co/nomic-ai/CodeRankEmbed/resolve/3c4b60807d71f79b43f3c4363786d9493691f8b1/tokenizer.json). Verify their SHA-256 hashes with `sha256sum model.onnx tokenizer.json`:
+
+```text
+800617daf79153ec525cbe7029ea9e5237923695aa27b68e61ff7bb997a7904c  model.onnx
+91f1def9b9391fdabe028cd3f3fcc4efd34e5d1f08c3bf2de513ebb5911a1854  tokenizer.json
+```
+
+```lua
+require('straps_related').setup({semantic = {
+  helper = '/absolute/path/to/result-semantic/bin/straps-semantic',
+  model = '/absolute/path/to/model.onnx',
+  tokenizer = '/absolute/path/to/tokenizer.json',
+}})
+```
+
+Run `:StrapsRelatedIndex` twice without edits. Check `:messages` for `recomputed: 0` on the second run. Use `:StrapsRelatedIndex!` to cancel. Ask an ordinary top-level agent to call `semantic_search` with `query = 'save related file history'`. Restart Neovim without the option to disable search.
+
+The helper runs on CPU. Each search starts a process and reads the model and saved project files. It excludes stale results. Reindex after changes. SQLite retains paths, hashes and vectors under `stdpath('state')/straps-related/semantic`. Treat vectors as private. The helper sends no network requests. Straps includes returned paths in tool results. See `:help straps-related-semantic` for limits.
+
 ## Learning and hints
 
 History contains the most recent 64 completed association turns per project. Saved writes associate their targets with the last 32 distinct direct accesses. A successful default `read_file` also associates its file with distinct default `glob` matches from the same completed turn, even if the turn saves nothing. Glob alone creates no associations. The plugin considers up to 500 distinct glob paths per turn. It uses complete matches that survive output guards and truncation, and accepts project-local regular files whose paths do not resolve to a different location through symlinks.

@@ -21,6 +21,29 @@ distributions ship that file only in the SQLite development package; install
 that package or set the variable. The flake's per-system outputs (packages,
 devShells, checks) cover x86_64-linux, aarch64-linux and aarch64-darwin.
 
+SEMANTIC SEARCH                                       *straps-related-semantic*
+
+Set semantic = { helper = path, model = path, tokenizer = path } in setup.
+Use absolute paths to the executable, CodeRankEmbed ONNX model and tokenizer.
+See README.md for the tested downloads and Nix package. Restart without the
+option to disable search. Only eligible top-level runs can query the index.
+
+:StrapsRelatedIndex                                      *:StrapsRelatedIndex*
+        Index saved Lua files under the current project root. Repeat after
+        edits. Check :messages for indexed, recomputed and skipped counts.
+        Add ! to cancel. SQLite commits the update as one transaction.
+
+semantic_search takes a query of 1 to 1024 bytes. It returns up to five paths
+ranked by the best matching 20-line chunk and reports its first line. The
+encoder uses up to 256 tokens per chunk or prefixed query. Each search checks
+file hashes and omits stale entries. Unsaved edits do not affect the results.
+
+The helper uses rg --files --type lua with default ignore rules. It skips
+symlinks, empty files, binary or invalid UTF-8 input and files over 1 MiB.
+Limits: 1 MiB of listed paths, 16 MiB of eligible input and 20000 chunks.
+Changing model or tokenizer requires reindexing. Keep the SQLite indexes under
+stdpath('state')/straps-related/semantic private.
+
 NIXVIM                                                   *straps-related-nixvim*
 
 Import both straps.nixvimModules.default and

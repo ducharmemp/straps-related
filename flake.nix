@@ -22,7 +22,12 @@
         '';
         meta = { description = "Project-local file associations for straps.nvim"; license = lib.licenses.mit; };
       };
-      testPackages = pkgs: neovim: [ neovim pkgs.luajitPackages.busted pkgs.luajitPackages.nlua pkgs.bash pkgs.coreutils ];
+      semantic = pkgs: pkgs.writeShellScriptBin "straps-semantic" ''
+        export PATH=${lib.makeBinPath [ pkgs.ripgrep ]}
+        exec ${pkgs.python3.withPackages (p: [ p.onnxruntime p.tokenizers p.numpy ])}/bin/python -I ${./semantic.py} "$@"
+      '';
+      testPackages = pkgs: neovim: [ neovim pkgs.luajitPackages.busted pkgs.luajitPackages.nlua pkgs.bash pkgs.coreutils pkgs.ripgrep
+        (pkgs.python3.withPackages (p: [ p.numpy ])) ];
       strapsFlake = (import "${straps}/flake.nix").outputs { self = straps // strapsFlake; inherit nixpkgs; };
       mkCheck = pkgs: neovim: pkgs.runCommand "straps-related-tests" { nativeBuildInputs = testPackages pkgs neovim; } ''
         cp -r ${self} source
@@ -55,7 +60,7 @@
         wrapperArgs = [ "--prefix" "PATH" ":" (lib.makeBinPath [ pkgs.curl pkgs.ripgrep ]) ];
       };
     in {
-      packages = each (pkgs: { default = mkPlugin pkgs; straps-related = mkPlugin pkgs; trynix = mkTrynix pkgs; });
+      packages = each (pkgs: { default = mkPlugin pkgs; straps-related = mkPlugin pkgs; trynix = mkTrynix pkgs; semantic = semantic pkgs; });
       overlays.default = final: prev: { vimPlugins = prev.vimPlugins // { straps-related = mkPlugin final; }; };
       nixvimModules = { default = module; straps-related = module; };
       devShells = each (pkgs: {

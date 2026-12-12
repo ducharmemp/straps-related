@@ -6,10 +6,19 @@ function M.setup(value)
   assert(value == nil or type(value) == "table", "straps-related: setup options must be a table")
   local candidate = { limit = 5 }
   for key, item in pairs(value or {}) do
-    assert(key == "limit", "straps-related: unknown option " .. tostring(key))
-    assert(type(item) == "number" and item % 1 == 0 and item >= 1 and item <= 5,
-      "straps-related: limit must be an integer from 1 to 5")
-    candidate.limit = item
+    if key == "semantic" then
+      assert(type(item) == "table", "straps-related: semantic requires helper, model and tokenizer paths")
+      for _, field in ipairs({ "helper", "model", "tokenizer" }) do
+        assert(type(item[field]) == "string" and item[field]:sub(1, 1) == "/", "straps-related: expected absolute " .. field .. " path")
+      end
+      assert(vim.tbl_count(item) == 3, "straps-related: unknown semantic option")
+      candidate.semantic = vim.deepcopy(item)
+    else
+      assert(key == "limit", "straps-related: unknown option " .. tostring(key))
+      assert(type(item) == "number" and item % 1 == 0 and item >= 1 and item <= 5,
+        "straps-related: limit must be an integer from 1 to 5")
+      candidate.limit = item
+    end
   end
   local registry = require("straps.registry")
   assert(registry.active_scope() == nil, "straps-related: setup requires trusted configuration")
@@ -26,6 +35,9 @@ function M.setup(value)
     local existing = registry.get(name)
     assert(existing == nil and installed[name] == nil or existing and installed[name] and vim.deep_equal(existing, installed[name]),
       "straps-related: registry collision at " .. name)
+  end
+  if candidate.semantic or installed["tool.semantic_search"] then
+    require("straps_related.semantic").setup(registry, installed, candidate.semantic)
   end
   for _, spec in ipairs(specs) do
     local name = "hook." .. spec[1] .. ".related"

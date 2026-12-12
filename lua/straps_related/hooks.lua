@@ -27,6 +27,11 @@ local function current(ctx)
   return turn
 end
 
+function M.project(ctx)
+  local turn = current(ctx)
+  if turn then return turn.root, turn.cwd end
+end
+
 function M.start(ctx)
   if type(ctx) == "table" then turns[ctx.bufnr] = nil end
   local ok, allowed = pcall(eligible, ctx)
