@@ -4,17 +4,19 @@ Project-local file associations for straps.nvim. The plugin learns from saved wr
 
 ## Install
 
-Requires Neovim 0.11 or newer with LuaJIT, straps.nvim with contextual and authorization APIs, and the SQLite shared library. The flake pins compatible Straps revision `89ff88de62e0c4facc57e9d0ff69bd389b01c48b`. Put the plugin on runtimepath and call setup after straps setup from trusted configuration:
+Requires Neovim 0.11 or newer with LuaJIT, straps.nvim with contextual and authorization APIs, and the SQLite 3.24 or later shared library. SQLite 3.31 or later adds symlink refusal at open and the `trusted_schema` restriction. The flake pins compatible Straps revision `89ff88de62e0c4facc57e9d0ff69bd389b01c48b`. Put the plugin on runtimepath and call setup after straps setup from trusted configuration:
 
 ```lua
 require('straps_related').setup({limit=5})
 ```
 
-Loading the module does not enable the plugin. `limit` must be an integer from `1` to `5`; the default is `5`. The flake's default package declares Straps as a plugin dependency and includes an absolute SQLite library path. For an unpackaged installation, SQLite must be discoverable as `sqlite3`, or set `STRAPS_RELATED_SQLITE_LIB` to its shared library path before setup.
+Loading the module does not enable the plugin. `limit` must be an integer from `1` to `5`; the default is `5`. The flake's default package declares Straps as a plugin dependency.
+
+When set, `STRAPS_RELATED_SQLITE_LIB` names the SQLite library in every installation; set it before setup to an absolute path, such as `/usr/lib/x86_64-linux-gnu/libsqlite3.so.0`. When it is unset, the flake's default package uses its packaged absolute library path, and an unpackaged installation asks the dynamic loader for `libsqlite3.so` (`libsqlite3.dylib` on macOS). Some distributions ship that file only in the SQLite development package; install that package or set the variable.
 
 For Nixvim, import `straps.nixvimModules.default` and `straps-related.nixvimModules.default`. Enable `plugins.straps.enable` and `plugins.straps-related.enable`. The related module calls setup and defaults `plugins.straps-related.settings.limit` to `5`.
 
-The flake exports `packages.<system>.default`, `packages.<system>.straps-related`, `packages.<system>.trynix`, `overlays.default`, `nixvimModules.default` and `nixvimModules.straps-related`.
+The flake's per-system outputs (`packages`, `devShells`, `checks`) cover `x86_64-linux`, `aarch64-linux` and `aarch64-darwin`. The flake exports `packages.<system>.default`, `packages.<system>.straps-related`, `packages.<system>.trynix`, `overlays.default`, `nixvimModules.default` and `nixvimModules.straps-related`.
 
 ## Learning and hints
 

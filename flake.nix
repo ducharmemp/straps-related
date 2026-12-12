@@ -8,7 +8,7 @@
   outputs = { self, nixpkgs, nixpkgs-0_11, nixvim, straps }:
     let
       lib = nixpkgs.lib;
-      systems = [ "x86_64-linux" "aarch64-linux" "x86_64-darwin" "aarch64-darwin" ];
+      systems = [ "x86_64-linux" "aarch64-linux" "aarch64-darwin" ];
       each = f: lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
       sqliteLibrary = pkgs: "${lib.getLib pkgs.sqlite}/lib/libsqlite3${pkgs.stdenv.hostPlatform.extensions.sharedLibrary}";
       pluginSource = lib.fileset.toSource { root = ./.; fileset = lib.fileset.unions [ ./lua ./doc ./README.md ./LICENSE ]; };

@@ -3,16 +3,23 @@
 SETUP                                                    *straps-related*
 
 Requires Neovim >= 0.11 with LuaJIT, straps.nvim with contextual and
-authorization APIs, and libsqlite3. The flake pins compatible Straps revision
-89ff88de62e0c4facc57e9d0ff69bd389b01c48b. Call from trusted configuration after
-straps setup:
+authorization APIs, and SQLite >= 3.24. SQLite >= 3.31 adds symlink refusal
+at open and the trusted_schema restriction. The flake pins compatible Straps
+revision 89ff88de62e0c4facc57e9d0ff69bd389b01c48b. Call from trusted
+configuration after straps setup:
 >
     require('straps_related').setup({limit=5})
 <
 Requiring the module does not enable it. limit must be an integer from 1 to 5;
-the default is 5. The Nix package declares Straps as a plugin dependency and
-supplies an absolute SQLite library path. Other installations use the sqlite3 shared library name.
-Set STRAPS_RELATED_SQLITE_LIB to override that library path before setup.
+the default is 5. The Nix package declares Straps as a plugin dependency.
+
+When set, STRAPS_RELATED_SQLITE_LIB names the SQLite library in every
+installation; set it before setup to an absolute path. When it is unset, the
+Nix package uses its packaged absolute library path, and other installations
+ask the dynamic loader for libsqlite3.so (libsqlite3.dylib on macOS). Some
+distributions ship that file only in the SQLite development package; install
+that package or set the variable. The flake's per-system outputs (packages,
+devShells, checks) cover x86_64-linux, aarch64-linux and aarch64-darwin.
 
 NIXVIM                                                   *straps-related-nixvim*
 
