@@ -20,9 +20,9 @@ The flake's per-system outputs (`packages`, `devShells`, `checks`) cover `x86_64
 
 ## Optional semantic search
 
-For Straps users searching by English description, `semantic_search` returns up to five saved Lua files with chunk start lines. **Run `:StrapsRelatedIndex` in the project before searching.** The plugin leaves search disabled unless you supply all three absolute paths below.
+For Straps users searching by English description, `semantic_search` returns up to five saved Lua files with chunk start lines. **Each search updates the index in a background process before ranking.** The agent waits for results. The first search can take minutes. The plugin leaves search disabled unless you supply all three absolute paths below.
 
-Build the helper with `nix build path:.#semantic -o result-semantic`. Without Nix, use an executable wrapper that runs `python3 -I /absolute/path/to/semantic.py "$@"` with NumPy, tokenizers and ONNX Runtime installed and ripgrep on PATH. Download the [CodeRankEmbed ONNX conversion](https://huggingface.co/lprevelige/coderankembed-onnx-q8/resolve/7c302e61252ffabafa18da5f21e092b989835c34/onnx/model.onnx) and [tokenizer](https://huggingface.co/nomic-ai/CodeRankEmbed/resolve/3c4b60807d71f79b43f3c4363786d9493691f8b1/tokenizer.json). Verify their SHA-256 hashes with `sha256sum model.onnx tokenizer.json`:
+Build the helper with `nix build path:.#semantic -o result-semantic`. Without Nix, use an executable wrapper that runs `exec python3 -I /absolute/path/to/semantic.py "$@"` with NumPy, tokenizers and ONNX Runtime installed and ripgrep on PATH. Download the [CodeRankEmbed ONNX conversion](https://huggingface.co/lprevelige/coderankembed-onnx-q8/resolve/7c302e61252ffabafa18da5f21e092b989835c34/onnx/model.onnx) and [tokenizer](https://huggingface.co/nomic-ai/CodeRankEmbed/resolve/3c4b60807d71f79b43f3c4363786d9493691f8b1/tokenizer.json). Verify their SHA-256 hashes with `sha256sum model.onnx tokenizer.json`:
 
 ```text
 800617daf79153ec525cbe7029ea9e5237923695aa27b68e61ff7bb997a7904c  model.onnx
@@ -37,9 +37,9 @@ require('straps_related').setup({semantic = {
 }})
 ```
 
-Run `:StrapsRelatedIndex` twice without edits. Check `:messages` for `recomputed: 0` on the second run. Use `:StrapsRelatedIndex!` to cancel. Ask an ordinary top-level agent to call `semantic_search` with `query = 'save related file history'`. Restart Neovim without the option to disable search.
+Ask an ordinary top-level agent to call `semantic_search` with `query = 'save related file history'`. Use `:StrapsRelatedIndex` to preload the index. Repeat without edits and check `:messages` for `"recomputed": 0`. After a search or preload, the plugin refreshes the current project every five minutes. Use `:StrapsRelatedIndex!` to cancel indexing and stop refreshes until the next search or preload. Restart Neovim without the option to disable search.
 
-The helper runs on CPU. Each search starts a process and reads the model and saved project files. It excludes stale results. Reindex after changes. SQLite retains paths, hashes and vectors under `stdpath('state')/straps-related/semantic`. Treat vectors as private. The helper sends no network requests. Straps includes returned paths in tool results. See `:help straps-related-semantic` for limits.
+The helper runs on CPU. Each refresh reads the model and saved project files. It recomputes embeddings for changed files and removes deleted files. SQLite retains paths, hashes and vectors under `stdpath('state')/straps-related/semantic`. Treat vectors as private. The helper sends no network requests. Straps includes returned paths in tool results. See `:help straps-related-semantic` for limits.
 
 ## Learning and hints
 

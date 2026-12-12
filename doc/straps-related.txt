@@ -29,9 +29,14 @@ See README.md for the tested downloads and Nix package. Restart without the
 option to disable search. Only eligible top-level runs can query the index.
 
 :StrapsRelatedIndex                                      *:StrapsRelatedIndex*
-        Index saved Lua files under the current project root. Repeat after
-        edits. Check :messages for indexed, recomputed and skipped counts.
-        Add ! to cancel. SQLite commits the update as one transaction.
+        Preload saved Lua files under the project root in a background process.
+        Check :messages for indexed, recomputed and skipped counts. Add ! to
+        cancel indexing and stop refreshes until the next search or preload.
+
+Each search updates the index in a background process before ranking. The
+agent waits for results. The first search can take minutes. After a search or
+preload, the plugin refreshes the index every five minutes while the project
+stays current. SQLite commits each update as one transaction.
 
 semantic_search takes a query of 1 to 1024 bytes. It returns up to five paths
 ranked by the best matching 20-line chunk and reports its first line. The

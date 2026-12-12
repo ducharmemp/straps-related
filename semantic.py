@@ -72,7 +72,6 @@ def encoder(model, tokenizer):
 
 
 def update(db, identity, files, encode):
-    db.execute('BEGIN IMMEDIATE')
     db.execute('CREATE TABLE IF NOT EXISTS metadata (identity TEXT)')
     db.execute('CREATE TABLE IF NOT EXISTS chunks (path TEXT, hash TEXT, line INTEGER, vector BLOB, PRIMARY KEY(path,line))')
     if db.execute('SELECT identity FROM metadata').fetchone() != (identity,):
@@ -94,13 +93,12 @@ def update(db, identity, files, encode):
     return {'indexed': len(files), 'recomputed': changed}
 
 
-def search(db, identity, files, encode, query):
+def search(db, identity, files, embedding):
     import numpy as np
 
-    db.execute('BEGIN')
     if db.execute('SELECT identity FROM metadata').fetchone() != (identity,):
         raise ValueError('model changed; run :StrapsRelatedIndex')
-    vector = np.frombuffer(encode('Represent this query for searching relevant code: ' + query), dtype='<f4')
+    vector = np.frombuffer(embedding, dtype='<f4')
     best = {}
     indexed = set()
     for path, sha, line, blob in db.execute('SELECT path, hash, line, vector FROM chunks ORDER BY path,line'):
@@ -113,6 +111,17 @@ def search(db, identity, files, encode, query):
     return {'stale': len(indexed.union(files)) - len(best), 'hits': [{'path': p, 'line': best[p][1]} for p in ranked]}
 
 
+def refresh(db, root, identity, encode, query=None):
+    with db:
+        db.execute('BEGIN IMMEDIATE')
+        files, skipped = sources(root)
+        result = update(db, identity, files, encode)
+        if query is not None:
+            embedding = encode('Represent this query for searching relevant code: ' + query)
+            files, skipped = sources(root)
+            result.update(search(db, identity, files, embedding))
+        return dict(result, skipped=skipped)
+
 def main(action, root, state, model_path, tokenizer_path):
     root = Path(root).resolve(strict=True)
     if root == Path('/') or action not in ('index', 'search'):
@@ -120,8 +129,6 @@ def main(action, root, state, model_path, tokenizer_path):
     path = Path(state) / (digest(os.fsencode(root)) + '.sqlite3')
     if path.is_symlink() or path.parent.is_symlink():
         raise ValueError('invalid index path')
-    if action == 'search' and not path.is_file():
-        raise ValueError('run :StrapsRelatedIndex first')
     model, tokenizer = Path(model_path).read_bytes(), Path(tokenizer_path).read_bytes()
     identity = 'v1:' + digest(model) + digest(tokenizer)
     def encode(text):
@@ -134,16 +141,16 @@ def main(action, root, state, model_path, tokenizer_path):
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     with sqlite3.connect(path) as db:
         db.execute('PRAGMA trusted_schema=OFF')
-        files, skipped = sources(root)
-        if action == 'index':
-            result = update(db, identity, files, encode)
-        else:
-            result = search(db, identity, files, encode, sys.stdin.read(1024))
-    print(json.dumps(dict(result, skipped=skipped)))
+        query = sys.stdin.read(1024) if action == 'search' else None
+        print(json.dumps(refresh(db, root, identity, encode, query)))
 
 
 if __name__ == '__main__':
     try:
         main(*sys.argv[1:])
+    except sqlite3.OperationalError as error:
+        if error.sqlite_errorcode == sqlite3.SQLITE_BUSY:
+            sys.exit(75)
+        raise
     except ValueError as error:
         sys.exit(str(error))

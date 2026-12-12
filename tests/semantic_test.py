@@ -41,13 +41,13 @@ with tempfile.TemporaryDirectory() as directory:
     with db:
         check(semantic.update(db, '1', files, None)['recomputed'] == 0)
     with db:
-        result = semantic.search(db, '1', files, encode, 'needle')
+        result = semantic.search(db, '1', files, encode('needle'))
         check(result['hits'][0] == {'path': 'a.lua', 'line': 21})
         check(len(result['hits']) == 2)
     (root / 'a.lua').write_text('other')
     files, _ = semantic.sources(root)
     with db:
-        result = semantic.search(db, '1', files, encode, 'needle')
+        result = semantic.search(db, '1', files, encode('needle'))
         check(result['stale'] == 1)
         check(result['hits'] == [{'path': 'b.lua', 'line': 1}])
     with db:
@@ -57,5 +57,46 @@ with tempfile.TemporaryDirectory() as directory:
     with db:
         semantic.update(db, '2', {}, encode)
         check(db.execute('SELECT count(*) FROM chunks').fetchone()[0] == 0)
+    db.close()
+    db = sqlite3.connect(root / 'auto', timeout=0)
+    check(semantic.refresh(db, root, '1', encode, 'needle')['recomputed'] == 2)
+    check(semantic.refresh(db, root, '1', encode, 'needle')['recomputed'] == 0)
+    (root / 'a.lua').write_text('needle')
+    (root / 'b.lua').unlink()
+    def cancel(text):
+        raise InterruptedError()
+    try:
+        semantic.refresh(db, root, '1', cancel)
+    except InterruptedError:
+        pass
+    check(db.execute('SELECT count(*) FROM chunks').fetchone()[0] == 2)
+    other = sqlite3.connect(root / 'auto')
+    with other:
+        other.execute('BEGIN IMMEDIATE')
+        busy = False
+        try:
+            semantic.refresh(db, root, '1', encode, 'needle')
+        except sqlite3.OperationalError as error:
+            busy = error.sqlite_errorcode == sqlite3.SQLITE_BUSY
+        check(busy)
+    other.close()
+    result = semantic.refresh(db, root, '1', encode, 'needle')
+    check(result['recomputed'] == 1)
+    check(result['hits'] == [{'path': 'a.lua', 'line': 1}])
+    check(db.execute('SELECT DISTINCT path FROM chunks').fetchall() == [('a.lua',)])
+    (root / 'a.lua').write_text('old')
+    def save_during_index(text):
+        if text == 'old':
+            (root / 'a.lua').write_text('saved during indexing')
+        return encode(text)
+    result = semantic.refresh(db, root, '1', save_during_index, 'needle')
+    check(result['hits'] == [])
+    check(result['stale'] == 1)
+    def save_during_query(text):
+        if text.startswith('Represent this query'):
+            (root / 'a.lua').write_text('saved during query')
+        return encode(text)
+    result = semantic.refresh(db, root, '1', save_during_query, 'needle')
+    check(result['hits'] == [])
     db.close()
 print(count)
