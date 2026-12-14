@@ -345,6 +345,8 @@ it("only exposes explicit semantic lookup after trusted setup", function()
   local opts = { semantic = { helper = helper, model = helper, tokenizer = helper } }
   require("straps_related").setup(opts)
   require("straps_related").setup(opts)
+  check(registry.call("fn.capability", "semantic_search", { query = "my question" }) == "read", "semantic lookup not read category")
+  check(registry.call("fn.readonly_policy", "semantic_search", { query = "my question" }) == true, "semantic lookup not auto-allowed")
   local original, interval, tick, timer = vim.fn.timer_start
   vim.fn.timer_start = function(ms, callback, options)
     if ms ~= 300000 then return original(ms, callback, options) end

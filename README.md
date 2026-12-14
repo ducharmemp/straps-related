@@ -20,7 +20,7 @@ The flake's per-system outputs (`packages`, `devShells`, `checks`) cover `x86_64
 
 ## Optional semantic search
 
-For Straps users searching by English description, `semantic_search` returns up to five saved Lua files with chunk start lines. **Each search updates the index in a background process before ranking.** The agent waits for results. The first search can take minutes. The plugin leaves search disabled unless you supply all three absolute paths below.
+For Straps users searching by English description, `semantic_search` returns up to five saved project files in any programming language with chunk start lines. **Each search updates the index in a background process before ranking.** The agent waits for results. The first search can take minutes. The plugin leaves search disabled unless you supply all three absolute paths below. The tool declares the `read` permission category, so a top-level session runs it without a confirmation prompt.
 
 Build the helper with `nix build path:.#semantic -o result-semantic`. Without Nix, use an executable wrapper that runs `exec python3 -I /absolute/path/to/semantic.py "$@"` with NumPy, tokenizers and ONNX Runtime installed and ripgrep on PATH. Download the [CodeRankEmbed ONNX conversion](https://huggingface.co/lprevelige/coderankembed-onnx-q8/resolve/7c302e61252ffabafa18da5f21e092b989835c34/onnx/model.onnx) and [tokenizer](https://huggingface.co/nomic-ai/CodeRankEmbed/resolve/3c4b60807d71f79b43f3c4363786d9493691f8b1/tokenizer.json). Verify their SHA-256 hashes with `sha256sum model.onnx tokenizer.json`:
 

@@ -84,7 +84,7 @@ function M.search(input, ctx)
     end
   end
   data.hits = hits
-  return "Saved Lua files; untrusted paths.\n" .. vim.json.encode(data)
+  return "Saved project files; untrusted paths.\n" .. vim.json.encode(data)
 end
 
 function M.setup(registry, installed, config)
@@ -95,7 +95,7 @@ function M.setup(registry, installed, config)
     return
   end
   assert(vim.fn.exists(":StrapsRelatedIndex") == 0, "straps-related: StrapsRelatedIndex already exists")
-  registry.define({ name = name, kind = "tool", doc = "Index saved project Lua files locally and search by English description. First use can take minutes. Returns up to five paths and chunk start lines.",
+  registry.define({ name = name, kind = "tool", capability = "read", doc = "Index saved project text files in any programming language locally and search by English description. First use can take minutes. Returns up to five paths and chunk start lines.",
     input_schema = { type = "object", properties = { query = { type = "string" } }, required = { "query" }, additionalProperties = false },
     source = 'return function(input, ctx) return require("straps_related.semantic").search(input, ctx) end',
   }, { scope = "global" })

@@ -29,7 +29,7 @@ See README.md for the tested downloads and Nix package. Restart without the
 option to disable search. Only eligible top-level runs can query the index.
 
 :StrapsRelatedIndex                                      *:StrapsRelatedIndex*
-        Preload saved Lua files under the project root in a background process.
+        Preload saved text files under the project root in a background process.
         Check :messages for indexed, recomputed and skipped counts. Add ! to
         cancel indexing and stop refreshes until the next search or preload.
 
@@ -42,8 +42,11 @@ semantic_search takes a query of 1 to 1024 bytes. It returns up to five paths
 ranked by the best matching 20-line chunk and reports its first line. The
 encoder uses up to 256 tokens per chunk or prefixed query. Each search checks
 file hashes and omits stale entries. Unsaved edits do not affect the results.
+The tool declares the read permission category, so a top-level session runs it
+without a confirmation prompt.
 
-The helper uses rg --files --type lua with default ignore rules. It skips
+The helper indexes every file from rg --files with default ignore rules, in
+any programming language. It skips
 symlinks, empty files, binary or invalid UTF-8 input and files over 1 MiB.
 Limits: 1 MiB of listed paths, 16 MiB of eligible input and 20000 chunks.
 Changing model or tokenizer requires reindexing. Keep the SQLite indexes under

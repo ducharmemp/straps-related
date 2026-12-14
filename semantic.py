@@ -12,7 +12,7 @@ def digest(data):
 
 
 def sources(root):
-    args = ['rg', '--no-config', '--files', '-0', '--type', 'lua']
+    args = ['rg', '--no-config', '--files', '-0']
     with subprocess.Popen(args, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
         listing = proc.stdout.read(2**20 + 1)
         if len(listing) > 2**20:
@@ -26,7 +26,7 @@ def sources(root):
         try:
             name = raw.decode()
             path = root / name
-            if (not name.isprintable() or '\\' in name or not name.endswith('.lua') or not path.is_relative_to(root)
+            if (not name.isprintable() or '\\' in name or not path.is_relative_to(root)
                     or path.resolve() != path or not path.is_file() or path.stat().st_size > 1024**2):
                 skipped += 1
                 continue
