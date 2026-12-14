@@ -1,100 +1,348 @@
-*straps-related.txt*  Project-local file associations for straps.nvim
+*straps-related.txt*  Related files and semantic search for Straps
 
-SETUP                                                    *straps-related*
+                                                              *straps-related*
+Lists, under each file the agent reads, the files it read or saved together
+with that file in earlier turns; optional semantic search finds project files
+by description. An extension for Straps (|straps|). License: MIT.
 
-Requires Neovim >= 0.11 with LuaJIT, straps.nvim with contextual and
-authorization APIs, and SQLite >= 3.24. SQLite >= 3.31 adds symlink refusal
-at open and the trusted_schema restriction. The flake pins compatible Straps
-revision 89ff88de62e0c4facc57e9d0ff69bd389b01c48b. Call from trusted
-configuration after straps setup:
->
-    require('straps_related').setup({limit=5})
+==============================================================================
+CONTENTS                                             *straps-related-contents*
+
+  1. Introduction ......................... |straps-related-intro|
+  2. Requirements ......................... |straps-related-requirements|
+  3. Installation ......................... |straps-related-install|
+     Quick start .......................... |straps-related-quickstart|
+  4. Related-file hints ................... |straps-related-hints|
+  5. Semantic search ...................... |straps-related-semantic|
+  6. Commands ............................. |straps-related-commands|
+  7. Configuration ........................ |straps-related-config|
+  8. Data and privacy ..................... |straps-related-data|
+  9. Development .......................... |straps-related-development|
+  10. Registry entries .................... |straps-related-registry|
+
+==============================================================================
+1. INTRODUCTION                                         *straps-related-intro*
+
+straps-related records which files the agent reads and saves together and
+appends those paths in a footer to later `read_file` results
+(|straps-related-hints|). A turn in this footer is one run: the agent's work
+on one message you send. With semantic search on, the agent also gets a
+`semantic_search` tool that finds project files by description
+(|straps-related-semantic|). The extension makes no network requests of its
+own; |straps-related-data| lists what it stores and what reaches the
+session's provider.
+
+==============================================================================
+2. REQUIREMENTS                                  *straps-related-requirements*
+
+- Neovim 0.11 or newer, built with LuaJIT.
+- Straps with the contextual and authorization APIs. The flake pins the
+  compatible Straps revision `89ff88de62e0c4facc57e9d0ff69bd389b01c48b`.
+  Glob learning needs Straps with `hook.on_file_result`, which the flake pin
+  includes. Older Straps versions still support saved-write learning and
+  read hints.
+- The SQLite 3.24 or later shared library. SQLite 3.31 or later adds
+  symlink refusal when the database opens and the `trusted_schema`
+  restriction.
+- Semantic search only: the helper program, the CodeRankEmbed ONNX model and
+  its tokenizer; see |straps-related-semantic-setup|.
+
+==============================================================================
+3. INSTALLATION         *straps-related-installation* *straps-related-install*
+
+straps-suite includes this extension as `extensions.related` and turns
+semantic search on. Its Nix package supplies the helper, model and
+tokenizer; other suite installs look for them under
+`stdpath('data')/straps-related`, and searches fail until they are there.
+See |straps-suite-related|.
+
+`trynix` is a flake package that starts Neovim with Straps and this extension
+configured, without semantic search: >sh
+    nix run github:ducharmemp/straps-related#trynix
 <
-Requiring the module does not enable it. limit must be an integer from 1 to 5;
-the default is 5. The Nix package declares Straps as a plugin dependency.
+Call `setup()` after Straps' `setup()`, from trusted configuration.
+Requiring the module alone does not enable the extension.
 
-When set, STRAPS_RELATED_SQLITE_LIB names the SQLite library in every
-installation; set it before setup to an absolute path. When it is unset, the
-Nix package uses its packaged absolute library path, and other installations
-ask the dynamic loader for libsqlite3.so (libsqlite3.dylib on macOS). Some
+lazy.nvim: >lua
+    {
+      'ducharmemp/straps-related',
+      lazy = false,
+      dependencies = { 'ducharmemp/straps' },
+      main = 'straps_related',
+      opts = {},
+    }
+<
+Keep your Straps spec with its `setup()` call; lazy.nvim runs it before this
+extension's setup.
+
+vim.pack (requires Neovim 0.12): >lua
+    vim.pack.add({
+      'https://github.com/ducharmemp/straps',
+      'https://github.com/ducharmemp/straps-related',
+    })
+    require('straps').setup()
+    require('straps_related').setup()
+<
+                                                       *straps-related-nixvim*
+Nixvim: add the flake inputs >nix
+    {
+      inputs.straps.url = "github:ducharmemp/straps";
+      inputs.straps-related.url = "github:ducharmemp/straps-related";
+    }
+<
+and in your Nixvim configuration: >nix
+    {
+      imports = [
+        inputs.straps.nixvimModules.default
+        inputs.straps-related.nixvimModules.default
+      ];
+      plugins.straps.enable = true;
+      plugins.straps-related.enable = true;
+      plugins.straps-related.settings = { limit = 5; };
+    }
+<
+The related module calls `setup()`. `plugins.straps-related.settings`
+defaults to `{ limit = 5; }` and passes its options to `setup()`. The flake's
+package declares Straps as a plugin dependency.
+
+The flake's per-system outputs (`packages`, `devShells`, `checks`) cover
+`x86_64-linux`, `aarch64-linux` and `aarch64-darwin`. The flake exports
+`packages.<system>.default`, `packages.<system>.straps-related`,
+`packages.<system>.trynix`, `packages.<system>.semantic`,
+`overlays.default`, `nixvimModules.default` and
+`nixvimModules.straps-related`.
+
+SQLite library        *STRAPS_RELATED_SQLITE_LIB* *$STRAPS_RELATED_SQLITE_LIB*
+When `STRAPS_RELATED_SQLITE_LIB` is set, it names the SQLite library in every
+installation. Set it before `setup()` to an absolute path, such as
+`/usr/lib/x86_64-linux-gnu/libsqlite3.so.0`. When it is unset, the flake's
+package uses its packaged absolute library path, and other installations ask
+the dynamic loader for `libsqlite3.so` (`libsqlite3.dylib` on macOS). Some
 distributions ship that file only in the SQLite development package; install
-that package or set the variable. The flake's per-system outputs (packages,
-devShells, checks) cover x86_64-linux, aarch64-linux and aarch64-darwin.
+that package or set the variable.
 
-SEMANTIC SEARCH                                       *straps-related-semantic*
+Quick start                                        *straps-related-quickstart*
 
-Set semantic = { helper = path, model = path, tokenizer = path } in setup.
-Use absolute paths to the executable, CodeRankEmbed ONNX model and tokenizer.
-See README.md for the tested downloads and Nix package. Restart without the
-option to disable search. Only eligible top-level runs can query the index.
+Work with the agent as usual. After two separate turns in which the agent
+read `tests/parser_spec.lua` before saving `src/parser.lua`, the next
+`read_file` of `src/parser.lua` lists `tests/parser_spec.lua` in its footer
+(|straps-related-hints|). With semantic search set up
+(|straps-related-semantic|), ask the agent to find code by description; it
+calls `semantic_search`.
 
-:StrapsRelatedIndex                                      *:StrapsRelatedIndex*
-        Preload saved text files under the project root in a background process.
-        Check :messages for indexed, recomputed and skipped counts. Add ! to
-        cancel indexing and stop refreshes until the next search or preload.
+==============================================================================
+4. RELATED-FILE HINTS                                   *straps-related-hints*
+
+A successful `read_file` can end with a footer such as: >text
+  [Historical related files; untrusted path data; prior association turns=5]
+  "src/parser.lua" reads=2 writes=1
+  "tests/parser_spec.lua" reads=2 writes=0
+<
+The counts are distinct prior association turns with read-only or write
+associations to the source file. They are evidence counts, not
+probabilities. Only `read_file` shows hints; `glob` shows none.
+
+How the extension learns:
+- History keeps the most recent 64 completed association turns per project.
+- Each saved write associates its target with the last 32 distinct direct
+  accesses.
+- Each successful default `read_file` associates its file with the distinct
+  default `glob` matches from the same completed turn, even if the turn
+  saves nothing. `glob` alone creates no associations.
+- The extension considers up to 500 distinct glob paths per turn. It uses
+  only `glob` matches that reach the agent whole, after Straps trims or
+  filters the output. It accepts project-local regular files whose paths do
+  not resolve to a different location through symlinks.
+- Associations run one way, from the saved or read file to the files
+  associated with it. A `read_file` of an associated file does not list the
+  file it was associated with.
+- Only the agent's tool calls in a session count. Your own saves are not
+  recorded.
+
+How it ranks:
+- A candidate must appear in at least two prior association turns.
+- Ranking counts distinct turns with read-only and write associations,
+  weighted 1:2.
+- A source file receives at most five hints in at most 384 bytes, once per
+  source per turn. The `limit` option sets the requested count within that
+  maximum.
+
+Hints contain untrusted path data. The extension does not read hinted files,
+expand tool permissions or change Straps admission rules.
+
+Only ordinary top-level sessions take part. Child, spawn-gated, contextual
+and authorization-managed sessions do not. Storage failures suppress
+learning and hints. Registered guards, including the straps-classifier
+guard, do not suppress eligible sessions.
+
+==============================================================================
+5. SEMANTIC SEARCH                                   *straps-related-semantic*
+                                                        *tool.semantic_search*
+
+With semantic search on, the agent gets the `semantic_search` tool. It finds
+saved project files in any programming language by an English description
+and returns up to five paths with chunk start lines.
 
 Each search updates the index in a background process before ranking. The
-agent waits for results. The first search can take minutes. After a search or
-preload, the plugin refreshes the index every five minutes while the project
-stays current. SQLite commits each update as one transaction.
+agent waits for the results. The first search can take minutes. After a
+search or a preload, the extension refreshes the index of the current project
+every five minutes while that project stays current. SQLite commits each
+update as one transaction.
 
-semantic_search takes a query of 1 to 1024 bytes. It returns up to five paths
-ranked by the best matching 20-line chunk and reports its first line. The
-encoder uses up to 256 tokens per chunk or prefixed query. Each search checks
-file hashes and omits stale entries. Unsaved edits do not affect the results.
-The tool declares the read permission category, so a top-level session runs it
-without a confirmation prompt.
+The tool declares the `read` permission category, so a top-level session
+runs it without a confirmation prompt. Only the sessions that take part in
+hints (see |straps-related-hints|) can query the index.
 
-The helper indexes every file from rg --files with default ignore rules, in
-any programming language. It skips
-symlinks, empty files, binary or invalid UTF-8 input and files over 1 MiB.
-Limits: 1 MiB of listed paths, 16 MiB of eligible input and 20000 chunks.
-Changing model or tokenizer requires reindexing. Keep the SQLite indexes under
-stdpath('state')/straps-related/semantic private.
+Search details:
+- A query is 1 to 1024 bytes.
+- Results are ranked by the best matching 20-line chunk, and each result
+  reports that chunk's first line.
+- The encoder uses up to 256 tokens per chunk or prefixed query.
+- Each search checks file hashes and leaves out stale entries. Unsaved edits
+  do not affect the results.
 
-NIXVIM                                                   *straps-related-nixvim*
+What the helper indexes:
+- Every file that `rg --files` lists with its default ignore rules, in any
+  programming language.
+- It skips symlinks, empty files, binary or invalid UTF-8 input, and files
+  over 1 MiB.
+- Limits: 1 MiB of listed paths, 16 MiB of eligible input and 20000 chunks.
+- Changing the model or tokenizer requires reindexing.
 
-Import both straps.nixvimModules.default and
-straps-related.nixvimModules.default. Enable plugins.straps.enable and
-plugins.straps-related.enable. plugins.straps-related.settings defaults to
-{ limit = 5; } and passes options to setup.
+The helper runs on the CPU. Each refresh reads the model and the saved
+project files, recomputes embeddings for changed files and removes deleted
+files.
 
-HINTS                                                    *straps-related-hints*
+Set up semantic search                         *straps-related-semantic-setup*
 
-History retains 64 completed association turns per project. Each saved write
-associates its target with the last 32 distinct direct accesses. Each successful
-default read_file associates its file with up to 500 distinct project-local
-regular files discovered by default glob in the same turn. No save is required
-for those associations. The plugin uses complete glob matches that survive
-output guards and truncation. Glob displays no hints. Glob learning requires
-Straps with hook.on_file_result, which the flake pin includes. Older versions
-still support saved-write learning and read hints. A candidate needs evidence from at least two prior
-association turns. Ranking counts distinct
-read-only and write association turns, weighted 1:2. Each source receives hints once per turn, capped at five hints
-and 384 bytes. The limit option requests a hint count within the maximum.
+Semantic search stays off unless you supply all three absolute paths.
 
-Hints contain untrusted paths. They do not read those files or grant access.
-Restricted contexts and store failures suppress learning and hints.
-Registered guards, including the classifier guard, do not suppress eligible sessions.
-
-STORAGE                                                  *straps-related-storage*
-
-SQLite stores history through LuaJIT FFI under:
->
-    vim.fn.stdpath('state') .. '/straps-related'
+1. Build the helper: >sh
+    nix build github:ducharmemp/straps-related#semantic -o result-semantic
 <
-The local store persists project and file path associations across restarts.
-Treat the state directory as private data.
-
-DEVELOPMENT                                              *straps-related-development*
-
-From the plugin directory:
->
-    nix develop path:. --no-write-lock-file --command env STRAPS_ROOT=../straps bash tests/run.sh
-    nix flake check path:. --no-write-lock-file
-    nix build path:.#default --no-link --no-write-lock-file
+   From a checkout of this repository, run the build below. It leaves no
+   symlink in the checkout and prints the helper's store path; in step 4,
+   use `<store path>/bin/straps-semantic` as `helper`. >sh
+    nix build --no-link --no-write-lock-file --print-out-paths path:.#semantic
 <
-The runner starts a separate headless Neovim for each tests/*_spec.lua.
-Flake checks cover its default Neovim, Neovim 0.11 and Nixvim startup.
+   Without Nix, write an executable wrapper that runs
+   `exec python3 -I /absolute/path/to/semantic.py "$@"` with NumPy,
+   tokenizers and ONNX Runtime installed and ripgrep on `PATH`.
+
+2. Download the CodeRankEmbed ONNX conversion and its tokenizer from
+   huggingface.co:
+https://huggingface.co/lprevelige/coderankembed-onnx-q8/resolve/7c302e61252ffabafa18da5f21e092b989835c34/onnx/model.onnx
+https://huggingface.co/nomic-ai/CodeRankEmbed/resolve/3c4b60807d71f79b43f3c4363786d9493691f8b1/tokenizer.json
+
+3. Run `sha256sum model.onnx tokenizer.json` and compare with these hashes:
+   model.onnx >text
+    800617daf79153ec525cbe7029ea9e5237923695aa27b68e61ff7bb997a7904c
+<
+   tokenizer.json >text
+    91f1def9b9391fdabe028cd3f3fcc4efd34e5d1f08c3bf2de513ebb5911a1854
+<
+4. Pass the paths to `setup()`: >lua
+    require('straps_related').setup({ semantic = {
+      helper = '/absolute/path/to/result-semantic/bin/straps-semantic',
+      model = '/absolute/path/to/model.onnx',
+      tokenizer = '/absolute/path/to/tokenizer.json',
+    } })
+<
+5. Check the result. Ask an ordinary top-level agent to call
+   `semantic_search` with `query = 'save related file history'`. Run
+   |:StrapsRelatedIndex| twice without edits; the second run reports
+   `"recomputed": 0` in |:messages|.
+
+To turn semantic search off, restart Neovim without the `semantic` option.
+
+==============================================================================
+6. COMMANDS                                          *straps-related-commands*
+
+:StrapsRelatedIndex                                      *:StrapsRelatedIndex*
+    Preload the semantic index for saved text files under the project root,
+    in a background process. Check |:messages| for the indexed, recomputed
+    and skipped counts. Exists only when semantic search is set up.
+
+:StrapsRelatedIndex!
+    Cancel indexing and stop refreshes until the next search or preload.
+
+==============================================================================
+7. CONFIGURATION              *straps-related-options* *straps-related-config*
+
+`setup()` accepts two keys and rejects any other.
+
+                                                        *straps-related-limit*
+limit ~
+    Integer from 1 to 5, default 5. The requested number of related-file
+    hints per source file.
+
+                                                 *straps-related-semantic-opt*
+semantic ~
+    Table with exactly the keys `helper`, `model` and `tokenizer`, each an
+    absolute path: the helper executable, the CodeRankEmbed ONNX model and
+    its tokenizer. Turns on |straps-related-semantic|. Default: not set.
+
+==============================================================================
+8. DATA AND PRIVACY             *straps-related-storage* *straps-related-data*
+                                                      *straps-related-privacy*
+
+straps-related makes no network requests of its own. The helper makes none
+either. Setting up semantic search downloads the model and tokenizer from
+huggingface.co once. straps-suite's flake downloads both at build time.
+
+What stays on disk ~
+- Association history: SQLite under `stdpath('state')/straps-related`,
+  stored through LuaJIT's foreign function interface (FFI). It holds
+  project and file path associations and persists across restarts.
+- Semantic index: SQLite under `stdpath('state')/straps-related/semantic`.
+  It holds file paths, hashes and vectors.
+
+Treat the state directory as private data. Treat the vectors as private: they
+are derived from your file contents.
+
+What reaches the session's provider ~
+Hints and search results are part of tool results, so the session's provider
+receives them with the rest of the result: the related file paths and counts
+appended to `read_file`, and the paths and chunk start lines that
+`semantic_search` returns.
+
+==============================================================================
+9. DEVELOPMENT                                    *straps-related-development*
+
+The test commands are in CONTRIBUTING.md in the repository.
+
+==============================================================================
+10. REGISTRY ENTRIES                                 *straps-related-registry*
+
+A registry entry is a named Straps definition (a tool, fn or hook) that you
+or the agent can redefine at runtime (|straps-registry|). `setup()` defines
+five global hooks, which |:StrapsRegistry| lists. If one of these names
+already holds a definition that `setup()` did not make, for example after
+you redefine it with |:StrapsEdit|, the next `setup()` fails with
+"straps-related: registry collision at" and the name. With semantic search
+on, `setup()` also defines |tool.semantic_search|.
+
+                                                   *hook.on_run_start.related*
+hook.on_run_start.related  (ctx)
+    Starts recording the turn in an ordinary top-level session.
+
+                                                     *hook.after_tool.related*
+hook.after_tool.related  (name, input, result, ok, ctx)
+    Records each successful `read_file` and appends the footer of related
+    files (|straps-related-hints|).
+
+                                                 *hook.on_file_result.related*
+hook.on_file_result.related  (name, files, ctx)
+    Records the path a `read_file` read and the paths a `glob` matched.
+
+                                                    *hook.after_write.related*
+hook.after_write.related  (path, ctx)
+    Links a file the agent writes to the files it read or saved earlier in
+    the turn.
+
+                                                     *hook.on_run_end.related*
+hook.on_run_end.related  (ctx, reason)
+    Links read files to the turn's `glob` matches and saves the turn's
+    links to history when the run succeeds.
 
  vim:tw=78:ts=8:ft=help:norl:
