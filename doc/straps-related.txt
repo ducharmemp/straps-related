@@ -36,8 +36,8 @@ session's provider.
 2. REQUIREMENTS                                  *straps-related-requirements*
 
 - Neovim 0.11 or newer, built with LuaJIT.
-- Straps with the contextual and authorization APIs. The flake pins the
-  compatible Straps revision `89ff88de62e0c4facc57e9d0ff69bd389b01c48b`.
+- Straps. The flake pins the compatible Straps revision
+  `89ff88de62e0c4facc57e9d0ff69bd389b01c48b`.
   Glob learning needs Straps with `hook.on_file_result`, which the flake pin
   includes. Older Straps versions still support saved-write learning and
   read hints.
@@ -170,10 +170,10 @@ How it ranks:
 Hints contain untrusted path data. The extension does not read hinted files,
 expand tool permissions or change Straps admission rules.
 
-Only ordinary top-level sessions take part. Child, spawn-gated, contextual
-and authorization-managed sessions do not. Storage failures suppress
-learning and hints. Registered guards, including the straps-classifier
-guard, do not suppress eligible sessions.
+Only ordinary top-level sessions take part. Child and spawn-gated
+sessions do not. Storage failures suppress learning and hints. Registered
+guards, including the straps-classifier guard, do not suppress eligible
+sessions.
 
 ==============================================================================
 5. SEMANTIC SEARCH                                   *straps-related-semantic*

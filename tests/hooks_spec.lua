@@ -202,19 +202,14 @@ it("retains only the last 32 distinct accesses and abandons runaway turns", func
   check(#commits == 1, "runaway turn committed")
 end)
 
-it("suppresses contextual cancelled and changed-directory contexts", function()
-  local contextual = require("straps.contextual")
-  local original = contextual.status
-  contextual.status = function() return { status = "active" } end
-  read("peer")
-  check(#queries == 0, "contextual context queried")
-  contextual.status = original
+it("suppresses cancelled and changed-directory contexts", function()
+  local cancelled = false
+  ctx.cancelled = function() return cancelled end
   hooks.start(ctx)
-  local previous = ctx.cancelled
-  ctx.cancelled = function() return true end
+  cancelled = true
   read("peer")
   check(#queries == 0, "cancelled context queried")
-  ctx.cancelled = previous
+  cancelled = false
   hooks.start(ctx)
   vim.fn.mkdir(project .. "/nested", "p")
   vim.cmd.cd(vim.fn.fnameescape(project .. "/nested"))
