@@ -37,7 +37,7 @@ session's provider.
 
 - Neovim 0.11 or newer, built with LuaJIT.
 - Straps. The flake pins the compatible Straps revision
-  `0661ca84d55e30cc49cc1b3edf868ccc88cd671e`.
+  `0704ecb53698debee302fe6fe0e3710ce46d6432`.
   Glob learning needs Straps with `hook.on_file_result`, which the flake pin
   includes. Older Straps versions still support saved-write learning and
   read hints.
@@ -228,8 +228,11 @@ agent when to use the tool. Sessions created earlier keep their prompt.
 
 Search details:
 - A query is 1 to 1024 bytes.
-- Results are ranked by the best matching 20-line chunk, and each result
-  reports that chunk's first line.
+- Each file starts with the score of its best matching 20-line chunk. The
+  result reports that chunk's first line.
+- If tests/foo_test.py scores higher than foo.py, the search adds one third
+  of the difference to foo.py's score, up to 0.06. The same rule applies
+  to other extensions and requires a tests directory beside the file.
 - The encoder uses up to 256 tokens per chunk or prefixed query.
 - Each search checks file hashes and leaves out files that changed since they
   were indexed. Unsaved edits do not affect the results.
