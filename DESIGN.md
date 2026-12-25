@@ -4,7 +4,7 @@ The plugin learns project-local file associations from completed runs with a sav
 
 ## Activation and boundaries
 
-Trusted configuration calls `require('straps_related').setup({limit=5})` after Straps setup. Requiring the module alone leaves the plugin inactive. Runtime hooks observe successful file accesses and completed turns. Restricted contexts suppress history collection and history lookup. Semantic search accepts any Straps session, including subagents, and the permission gate decides which session may call the tool. Guard registration, including the classifier guard, does not suppress eligible sessions. Storage errors suppress plugin behavior instead of failing the underlying tool. The first failed commit in a Neovim process shows one warning.
+Trusted configuration calls `require('straps_related').setup({limit=5})` after Straps setup. Requiring the module alone leaves the plugin inactive. Runtime hooks observe successful file accesses and completed turns. Restricted contexts suppress history collection and history lookup. Semantic search accepts any Straps session, including subagents, and the permission gate decides which session may call the tool. The line that names `semantic_search` on a `grep` result follows semantic search: it reaches any session that is offered the tool and has a project, once per run. Guard registration, including the classifier guard, does not suppress eligible sessions. Storage errors suppress plugin behavior instead of failing the underlying tool. The first failed commit in a Neovim process shows one warning.
 
 ## History and ranking
 

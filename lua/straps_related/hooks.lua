@@ -1,10 +1,13 @@
 local M = {}
 local paths = require("straps_related.paths")
 local turns = {}
+local semantic_named = {}
 local edge_limit = 200
 local failure_reported = false
 local group = vim.api.nvim_create_augroup("straps_related", { clear = true })
-vim.api.nvim_create_autocmd("BufWipeout", { group = group, callback = function(event) turns[event.buf] = nil end })
+vim.api.nvim_create_autocmd("BufWipeout", { group = group, callback = function(event)
+  turns[event.buf], semantic_named[event.buf] = nil, nil
+end })
 
 local function eligible(ctx)
   if type(ctx) ~= "table" or type(ctx.bufnr) ~= "number" or type(ctx.cancelled) ~= "function" then return false end
@@ -34,7 +37,7 @@ function M.project(ctx)
 end
 
 function M.start(ctx)
-  if type(ctx) == "table" then turns[ctx.bufnr] = nil end
+  if type(ctx) == "table" then turns[ctx.bufnr], semantic_named[ctx.bufnr] = nil, nil end
   pcall(function() require("straps_related.semantic").preload(ctx) end)
   local ok, allowed = pcall(eligible, ctx)
   if not ok or not allowed or vim.tbl_count(turns) >= 128 then return end
@@ -82,8 +85,27 @@ function M.after_write(path, ctx)
   if not access(turn, path, true) then turns[ctx.bufnr] = nil end
 end
 
+local function name_semantic_search(name, input, result, ok, ctx)
+  if type(ctx) ~= "table" or type(ctx.bufnr) ~= "number" or semantic_named[ctx.bufnr] then return end
+  if name == "semantic_search" then
+    semantic_named[ctx.bufnr] = true
+    return
+  end
+  if name ~= "grep" or ok ~= true or type(input) ~= "table" or type(input.pattern) ~= "string" or type(result) ~= "string" then return end
+  local _, pipes = input.pattern:gsub("\\.", ""):gsub("%[:%a+:%]", ""):gsub("%[%^?%]?[^%]]*%]", ""):gsub("|", "")
+  local alternation = not input.fixed_string and pipes >= 2 and vim.fn.exepath("rg") ~= ""
+  local failed = result:sub(1, 11) == "grep failed" or result:sub(1, 14) == "grep timed out"
+  local empty = result == "no matches" or result:sub(1, 12) == "no matches ["
+  if failed or not (alternation or empty) then return end
+  local checked, usable = pcall(function() return require("straps_related.semantic").usable(ctx) end)
+  if not checked or not usable then return end
+  semantic_named[ctx.bufnr] = true
+  return result .. "\n[semantic_search finds code from an English description]"
+end
+
 function M.after_tool(name, input, result, ok, ctx)
-  if name ~= "read_file" or ok ~= true or type(input) ~= "table" or type(result) ~= "string" then return end
+  if name ~= "read_file" then return name_semantic_search(name, input, result, ok, ctx) end
+  if ok ~= true or type(input) ~= "table" or type(result) ~= "string" then return end
   local turn = current(ctx)
   if not turn then return end
   local path = paths.resolve(turn.root, input.path, turn.cwd)

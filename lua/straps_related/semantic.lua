@@ -195,6 +195,14 @@ function M.search(input, ctx)
   return header(root, data) .. "\n" .. vim.json.encode(data)
 end
 
+function M.usable(ctx)
+  local config = settings()
+  if not config or missing_file(config) or not require("straps.registry").get("tool.semantic_search") then return false end
+  if not session_project(ctx) then return false end
+  local offered = vim.b[ctx.bufnr].straps_tool_filter
+  return type(offered) ~= "table" or #offered == 0 or vim.tbl_contains(offered, "semantic_search")
+end
+
 function M.prompt(opts)
   local tools = opts and opts.tools
   if type(tools) == "table" and #tools > 0 and not vim.tbl_contains(tools, "semantic_search") then return end

@@ -57,6 +57,12 @@ after_each(function()
   vim.fn.delete(base, "rf")
 end)
 
+it("does not name semantic_search on a grep when semantic search is off", function()
+  local result = hooks.after_tool("grep", { pattern = "one|two|three" }, "a.lua:1:x", true, ctx)
+  check(result == nil, "grep result changed without semantic search")
+  check(hooks.after_tool("grep", { pattern = "one" }, "no matches", true, ctx) == nil, "empty grep result changed")
+end)
+
 it("validates trusted idempotent setup without replacing existing hooks", function()
   local base_hook = registry.get("hook.after_write")
   local entry = registry.get("hook.after_tool.related")

@@ -375,6 +375,94 @@ it("lets a subagent search without recording history", function()
   check(not answer(child).ok, "cancelled session searched")
 end)
 
+it("names semantic_search on a grep with three alternatives or no matches", function()
+  configure({ preload = false })
+  project()
+  local named = "\n[semantic_search finds code from an English description]"
+  local function grep(ctx, input, result)
+    return hooks.after_tool("grep", input, result or "a.lua:1:x", true, ctx)
+  end
+  local exepath, get, rg = vim.fn.exepath, registry.get, "/fixture/rg"
+  vim.fn.exepath = function(name) return name == "rg" and rg or exepath(name) end
+  finally(function() vim.fn.exepath, registry.get = exepath, get end)
+  local ctx = session()
+  hooks.start(ctx)
+  check(grep(ctx, { pattern = "one|two" }) == nil, "one pipe named semantic_search")
+  check(grep(ctx, { pattern = "one|two|three", fixed_string = true }) == nil, "literal pipes named semantic_search")
+  check(grep(ctx, { pattern = "one\\|two\\|three" }) == nil, "escaped pipes named semantic_search")
+  check(grep(ctx, { pattern = "one|two|three" }, "grep failed (exit 2): bad") == nil, "failed grep named semantic_search")
+  check(grep(ctx, { pattern = "one|two|three" }, "grep timed out after 30000 ms") == nil, "timed out grep named semantic_search")
+  check(grep(ctx, { pattern = "one[|]two[|]three" }) == nil, "pipes in bracket classes named semantic_search")
+  check(grep(ctx, { pattern = "[]a|b|c]" }) == nil, "pipes in a class that opens with ] named semantic_search")
+  check(grep(ctx, { pattern = "[^]a|b|c]" }) == nil, "pipes in a negated class that opens with ] named semantic_search")
+  check(grep(ctx, { pattern = "[[:alpha:]|x|y]" }) == nil, "pipes in a class with a POSIX class named semantic_search")
+  check(grep(ctx, { pattern = "one|two|three", fixed_string = "yes" }) == nil, "truthy fixed_string named semantic_search")
+  check(grep(ctx, { pattern = "one" }, "no matches.txt:1:one") == nil, "a file named no matches.txt named semantic_search")
+  check(hooks.after_tool("grep", { pattern = "one|two|three" }, "a.lua:1:x", true, { bufnr = 424242 }) == nil, "invalid buffer was told of it")
+  rg = ""
+  local without_rg = grep(ctx, { pattern = "one|two|three" })
+  rg = "/fixture/rg"
+  check(without_rg == nil, "pipes without rg named semantic_search")
+  check(grep(ctx, { path = "fixture" }, "no matches") == nil, "grep without a pattern named semantic_search")
+  check(hooks.after_tool("grep", { pattern = "one|two|three" }, "a.lua:1:x", false, ctx) == nil, "raised grep named semantic_search")
+  check(hooks.after_tool("glob", { pattern = "one|two|three" }, "a.lua", true, ctx) == nil, "glob named semantic_search")
+  check(grep(ctx, { pattern = "one|two|three" }) == "a.lua:1:x" .. named, "two pipes did not name semantic_search")
+  check(grep(ctx, { pattern = "one|two|three" }) == nil, "second grep in the run named semantic_search")
+  hooks.start(ctx)
+  check(grep(ctx, { pattern = "one" }, "no matches") == "no matches" .. named, "empty grep in a new run did not name it")
+  hooks.start(ctx)
+  check(grep(ctx, { pattern = "one", fixed_string = true }, "no matches [the findings list was not cleared: x]")
+    == "no matches [the findings list was not cleared: x]" .. named, "empty literal grep did not name it")
+  hooks.start(ctx)
+  check(hooks.after_tool("semantic_search", { query = "q" }, "hits", true, ctx) == nil, "semantic_search result changed")
+  check(grep(ctx, { pattern = "one|two|three" }) == nil, "grep after semantic_search named it")
+
+  local child = session(ctx.bufnr)
+  registry.grant(child.bufnr, "spawn:gated")
+  hooks.start(child)
+  check(grep(child, { pattern = "one|two|three" }) == "a.lua:1:x" .. named, "subagent grep did not name semantic_search")
+
+  local filtered = session()
+  vim.b[filtered.bufnr].straps_tool_filter = { "grep", "read_file" }
+  hooks.start(filtered)
+  check(grep(filtered, { pattern = "one|two|three" }) == nil, "session without the tool was told of it")
+  vim.b[filtered.bufnr].straps_tool_filter = { "grep", "semantic_search" }
+  check(grep(filtered, { pattern = "one|two|three" }) == "a.lua:1:x" .. named, "session with the tool was not told of it")
+  hooks.start(filtered)
+  vim.b[filtered.bufnr].straps_tool_filter = {}
+  check(grep(filtered, { pattern = "one|two|three" }) == "a.lua:1:x" .. named, "session with an empty tool filter was not told of it")
+
+  local stopped = session()
+  hooks.start(stopped)
+  stopped.stopped = true
+  check(grep(stopped, { pattern = "one|two|three" }) == nil, "cancelled session was told of it")
+
+  local outside = session()
+  enter("/")
+  hooks.start(outside)
+  check(grep(outside, { pattern = "one|two|three" }) == nil, "session without a project was told of it")
+  project()
+
+  local unreadable = session()
+  hooks.start(unreadable)
+  configure({ preload = false, model = isolated .. "/missing-model" })
+  check(grep(unreadable, { pattern = "one|two|three" }) == nil, "missing model file still named semantic_search")
+  configure({ preload = false, tokenizer = isolated .. "/missing-tokenizer" })
+  check(grep(unreadable, { pattern = "one|two|three" }) == nil, "missing tokenizer file still named semantic_search")
+  configure({ preload = false, helper = isolated .. "/missing-helper" })
+  check(grep(unreadable, { pattern = "one|two|three" }) == nil, "missing helper file still named semantic_search")
+  configure({ preload = false })
+  registry.get = function(name, ...)
+    if name == "tool.semantic_search" then return nil end
+    return get(name, ...)
+  end
+  local unregistered = grep(unreadable, { pattern = "one|two|three" })
+  registry.get = get
+  check(unregistered == nil, "unregistered tool was named")
+  check(grep(unreadable, { pattern = "one|two|three" }) == "a.lua:1:x" .. named, "restored setup did not name it")
+
+end)
+
 it("does not index after a search of a complete index", function()
   configure({ preload = false })
   local path = project()

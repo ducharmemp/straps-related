@@ -140,7 +140,7 @@ A successful `read_file` can end with a footer such as: >text
 <
 The counts are distinct prior association turns with read-only or write
 associations to the source file. They are evidence counts, not
-probabilities. Only `read_file` shows hints; `glob` shows none.
+probabilities. Only `read_file` shows these hints; `glob` shows none.
 
 How the extension learns:
 - History keeps the most recent 64 completed association turns per project.
@@ -226,11 +226,24 @@ If the helper, model and tokenizer exist, the system prompt of each new
 session that offers the tool gets a "Semantic search" section, which tells the
 agent when to use the tool. Sessions created earlier keep their prompt.
 
+Once per run, a `grep` result ends with the line
+`[semantic_search finds code from an English description]` when the session
+is offered the tool, the helper, model and tokenizer exist, the session has a
+project, and `semantic_search` has not been called in that run. The `grep`
+must either return `no matches`, or succeed with a regex pattern that has
+two or more `|` outside escapes and bracket classes, with `rg` installed.
+This line also reaches subagents.
+
 Search details:
 - A query is 1 to 1024 bytes.
-- Each file starts with the score of its best matching 20-line chunk. The
-  result reports that chunk's first line.
-- If tests/foo_test.py scores higher than foo.py, the search adds one third
+- Each file starts with the highest embedding score among its 20-line chunks.
+- After choosing the files, search adds 0.06 per distinct shared query word
+  to each chunk's score, up to 0.12. It reports the winning chunk's first
+  line. The adjustment leaves the file order unchanged. Search compares
+  lowercase runs of three or more ASCII letters and skips common words
+  such as "the" and "how". If it cannot reread the same file contents,
+  it uses the chunk with the highest embedding score.
+- If tests/foo_test.py scores higher than foo.py, the search adds two thirds
   of the difference to foo.py's score, up to 0.06. The same rule applies
   to other extensions and requires a tests directory beside the file.
 - The encoder uses up to 256 tokens per chunk or prefixed query.
@@ -365,7 +378,8 @@ are derived from your file contents.
 What reaches the session's provider ~
 Hints and search results are part of tool results, so the session's provider
 receives them with the rest of the result: the related file paths and counts
-appended to `read_file`, and the absolute file paths, chunk start lines and
+appended to `read_file`, the fixed line that names `semantic_search` on a
+`grep` result, and the absolute file paths, chunk start lines and
 file counts that `semantic_search` returns. If indexing or a search fails, the
 result includes up to 300 bytes of the helper's error message, which can
 contain local file paths. If the helper, model or tokenizer is missing, the
@@ -393,12 +407,15 @@ on, `setup()` also defines |tool.semantic_search| and
 hook.on_run_start.related  (ctx)
     Starts recording the turn in an ordinary top-level session. With
     |straps-related-preload| on, it also starts background indexing in any
-    session, including a subagent's.
+    session, including a subagent's. It also lets the line that names
+    `semantic_search` appear again in the new run.
 
                                                      *hook.after_tool.related*
 hook.after_tool.related  (name, input, result, ok, ctx)
     Records each successful `read_file` and appends the footer of related
-    files (|straps-related-hints|).
+    files (|straps-related-hints|). With semantic search set up, it also
+    appends the line that names `semantic_search` to a `grep` result
+    (|straps-related-semantic|).
 
                                                  *hook.on_file_result.related*
 hook.on_file_result.related  (name, files, ctx)

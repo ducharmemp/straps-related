@@ -45,7 +45,8 @@ function M.setup(value)
   for _, spec in ipairs(specs) do
     local name = "hook." .. spec[1] .. ".related"
     if not installed[name] then
-      registry.define({ name = name, kind = "hook", doc = "Observe eligible related-file history.",
+      registry.define({ name = name, kind = "hook", doc = spec[1] == "after_tool" and "Observe eligible related-file history, and name semantic_search on a grep result."
+          or "Observe eligible related-file history.",
         source = ('return function(%s) return require("straps_related.hooks").%s(%s) end'):format(spec[3], spec[2], spec[3]),
       }, { scope = "global" })
       installed[name] = registry.get(name)

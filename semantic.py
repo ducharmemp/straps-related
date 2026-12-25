@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import sqlite3
 import subprocess
 import sys
@@ -178,7 +179,7 @@ def index(db, root, identity, encode, wanted=lambda: True):
     return {'indexed': len(files) - len(changed) + recomputed, 'recomputed': recomputed, 'skipped': skipped}
 
 
-def rank(db, identity, files, embedding):
+def rank(db, identity, files, embedding, chunks=None):
     import numpy as np
 
     vector = np.frombuffer(embedding, dtype='<f4')
@@ -189,23 +190,60 @@ def rank(db, identity, files, embedding):
             for path, sha, line, blob in db.execute('SELECT path, hash, line, vector FROM chunks ORDER BY path,line'):
                 if path in files and files[path]['hash'] == sha:
                     score = float(vector @ np.frombuffer(blob, dtype='<f4'))
+                    if chunks is not None:
+                        chunks.setdefault(path, []).append((score, line))
                     if path not in best or score > best[path][0]:
                         best[path] = score, line
     return best
 
 
+def terms(text):
+    return set(re.findall(r'[a-z]{3,}', text.lower())) - {'the', 'and', 'for', 'how', 'does', 'where', 'are', 'when', 'what'}
+
+
+def rerank(root, name, sha, scores, query):
+    best, first = max(scores, key=lambda pair: pair[0])
+    if not query or len(scores) == 1:
+        return first
+    try:
+        source = load(root, name)
+    except OSError:
+        return first
+    if not source or source['hash'] != sha:
+        return first
+    winner = first
+    for score, line in scores:
+        if score + 0.12 < best:
+            continue
+        words = terms('\n'.join(source['lines'][line - 1:line - 1 + CHUNK_LINES]))
+        adjusted = score + min(0.12, 0.06 * len(query & words))
+        if adjusted > best:
+            best, winner = adjusted, line
+    return winner
+
+
 def search(path, root, identity, encode, query):
+    chunks = {}
     best = {}
     if path.exists():
         embedding = encode('Represent this query for searching relevant code: ' + query)
         project = scan(root)
         with contextlib.closing(connect(path, 'rw', 5)) as db:
             db.execute('PRAGMA query_only=ON')
-            best = rank(db, identity, project.files, embedding)
+            best = rank(db, identity, project.files, embedding, chunks)
     else:
         project = scan(root)
-    ranked = sorted(best, key=lambda name: -best[name][0])[:5]
-    return {'hits': [{'path': name, 'line': best[name][1]} for name in ranked],
+
+    def relevance(name):
+        score = best[name][0]
+        source = Path(name)
+        test = source.parent / 'tests' / f'{source.stem}_test{source.suffix}'
+        test_score = best.get(str(test), best[name])[0]
+        return score + min(0.06, max(0, test_score - score) * 2 / 3)
+
+    ranked = sorted(best, key=relevance, reverse=True)[:5]
+    words = terms(query)
+    return {'hits': [{'path': name, 'line': rerank(root, name, project.files[name]['hash'], chunks[name], words)} for name in ranked],
             'indexed': len(best), 'pending': len(project.files) - len(best), 'skipped': project.skipped}
 
 

@@ -86,6 +86,63 @@ def project():
 
 
 with project() as (base, root):
+    path = base / 'index.sqlite3'
+    source = root / 'worker.lua'
+    source.write_text('init\n' * 20 + 'cancel_worker_job')
+    with database(path) as db:
+        semantic.index(db, root, '1', encode)
+    def line(query):
+        return semantic.search(path, root, '1', encode, query)['hits'][0]['line']
+    check(line('cancel worker') == 21)
+    check(line('absent') == 1)
+    with database(path) as db:
+        db.execute('UPDATE chunks SET vector=? WHERE line=21', (np.array([0, .91], dtype='<f4').tobytes(),))
+    check(line('cancel worker') == 21)
+    with database(path) as db:
+        db.execute('UPDATE chunks SET vector=? WHERE line=21', (np.array([0, .85], dtype='<f4').tobytes(),))
+    check(line('cancel worker job') == 1)
+    scores = [(1.0, 1), (.98, 21)]
+    check(semantic.terms('How does CANCEL_worker cancel it?') == {'cancel', 'worker'})
+    check(semantic.rerank(root, source.name, semantic.load(root, source.name)['hash'], [(1, 1), (.93, 21)], {'cancel'}) == 1)
+    sha = semantic.load(root, source.name)['hash']
+    source.write_text('cancel_worker_job\n' * 20 + 'cancel_worker')
+    current = semantic.load(root, source.name)['hash']
+    check(semantic.rerank(root, source.name, current, [(.95, 1), (1, 21)], {'cancel', 'worker', 'job'}) == 21)
+    source.write_text('init\n' * 20 + 'cancel_worker changed')
+    check(semantic.rerank(root, source.name, sha, scores, {'cancel', 'worker'}) == 1)
+    source.unlink()
+    check(semantic.rerank(root, source.name, sha, scores, {'cancel', 'worker'}) == 1)
+
+
+with project() as (base, root):
+    def scored(text):
+        score = 1 if text.startswith('Represent') else float(text.splitlines()[0])
+        return np.array([score, np.sqrt(1 - score**2)], dtype='<f4').tobytes()
+
+    path = base / 'index.sqlite3'
+    (root / 'pkg/tests').mkdir(parents=True)
+    test = root / 'pkg/tests/cache_test.py'
+    test.write_text('.44')
+    (root / 'pkg/cache.py').write_text('.20\n' * 20 + '.37')
+    (root / 'cache.py').write_text('.39')
+    (root / 'pkg/tests/weak_test.py').write_text('.90')
+    (root / 'pkg/weak.py').write_text('.33')
+    for i, score in enumerate(['.46', '.42', '.41', '.40']):
+        (root / f'other{i}.py').write_text(score)
+    with database(path) as db:
+        semantic.index(db, root, '1', scored)
+    hits = semantic.search(path, root, '1', scored, 'stale results')['hits']
+    check({'path': 'pkg/cache.py', 'line': 21} in hits)
+    check(len(hits) == 5)
+    check(hits[3]['path'] == 'other1.py')
+    check('pkg/weak.py' not in {hit['path'] for hit in hits})
+    check('cache.py' not in {hit['path'] for hit in hits})
+    test.write_text('.51')
+    hits = semantic.search(path, root, '1', scored, 'stale results')['hits']
+    check('pkg/cache.py' not in {hit['path'] for hit in hits})
+
+
+with project() as (base, root):
     (root / 'a.lua').write_text('a\n' * 20 + 'needle')
     (root / 'b.lua').write_text('b')
     (root / 'link.lua').symlink_to(root / 'a.lua')
