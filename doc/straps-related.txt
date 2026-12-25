@@ -37,7 +37,7 @@ session's provider.
 
 - Neovim 0.11 or newer, built with LuaJIT.
 - Straps. The flake pins the compatible Straps revision
-  `89ff88de62e0c4facc57e9d0ff69bd389b01c48b`.
+  `0661ca84d55e30cc49cc1b3edf868ccc88cd671e`.
   Glob learning needs Straps with `hook.on_file_result`, which the flake pin
   includes. Older Straps versions still support saved-write learning and
   read hints.
@@ -144,8 +144,14 @@ probabilities. Only `read_file` shows hints; `glob` shows none.
 
 How the extension learns:
 - History keeps the most recent 64 completed association turns per project.
+  It deletes a project whose newest turn is older than 90 days.
 - Each saved write associates its target with the last 32 distinct direct
   accesses.
+- A turn stores at most 200 associated files for each saved or read file. A
+  save keeps the most recent accesses first. A read file keeps the `glob`
+  matches that the agent also read or saved first, nearest in the order of
+  access, then the other matches in `glob` order. Matches past the 200th
+  are not learned in that turn.
 - Each successful default `read_file` associates its file with the distinct
   default `glob` matches from the same completed turn, even if the turn
   saves nothing. `glob` alone creates no associations.
@@ -171,7 +177,8 @@ Hints contain untrusted path data. The extension does not read hinted files,
 expand tool permissions or change Straps admission rules.
 
 Only ordinary top-level sessions take part. Child and spawn-gated
-sessions do not. Storage failures suppress learning and hints. Registered
+sessions do not. Storage failures suppress learning and hints. The first
+failed save in a Neovim shows one warning with the reason. Registered
 guards, including the straps-classifier guard, do not suppress eligible
 sessions.
 
@@ -293,7 +300,11 @@ huggingface.co once. straps-suite's flake downloads both at build time.
 What stays on disk ~
 - Association history: SQLite under `stdpath('state')/straps-related`,
   stored through LuaJIT's foreign function interface (FFI). It holds
-  project and file path associations and persists across restarts.
+  project and file path associations with the time of each turn, and
+  persists across restarts. Each save deletes the projects whose newest
+  turn is older than 90 days. SQLite reuses the freed space; the file does
+  not shrink. Turns saved before this extension recorded times count from
+  the first save that does.
 - Semantic index: SQLite under `stdpath('state')/straps-related/semantic`.
   It holds file paths, hashes and vectors.
 

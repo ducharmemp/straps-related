@@ -19,6 +19,7 @@ local paths = require("straps_related.paths")
 local original_store = package.loaded["straps_related.store"]
 local base = vim.fn.tempname()
 local original_cwd = vim.fn.getcwd()
+local original_home = vim.env.HOME
 local project, ctx, commits, queries, rows, buffer
 local function read(path, context, ok)
   return hooks.after_tool("read_file", { path = path }, "original", ok ~= false, context or ctx)
@@ -48,6 +49,7 @@ before_each(function()
 end)
 
 after_each(function()
+  vim.env.HOME = original_home
   hooks.finish(ctx, "error")
   vim.api.nvim_buf_delete(buffer, { force = true })
   package.loaded["straps_related.store"] = original_store
@@ -189,6 +191,21 @@ it("canonicalizes existing files and excludes unsafe outside and missing candida
   check(read("target") == nil, "unsafe or unsupported candidate displayed")
 end)
 
+it("expands the home prefix without running or globbing the rest of the path", function()
+  vim.env.HOME = vim.fs.dirname(project)
+  check(paths.resolve(project, "~/project/peer", project) == "peer", "home path not resolved")
+  check(paths.resolve(project, "~/project/pee*", project) == nil, "home path globbed")
+  local command = "`touch ran`"
+  file(command)
+  read("peer")
+  save("~/project/" .. command)
+  check(vim.uv.fs_stat(project .. "/ran") == nil, "saved path ran a command")
+  read("~/project/" .. command)
+  check(vim.uv.fs_stat(project .. "/ran") == nil, "read path ran a command")
+  hooks.finish(ctx, "ok")
+  check(#commits == 1 and commits[1].targets[command] ~= nil, "literal backtick path not recorded")
+end)
+
 it("retains only the last 32 distinct accesses and abandons runaway turns", function()
   for i = 1, 33 do file("file" .. i); read("file" .. i) end
   save("target")
@@ -200,6 +217,78 @@ it("retains only the last 32 distinct accesses and abandons runaway turns", func
   save("target")
   hooks.finish(ctx, "ok")
   check(#commits == 1, "runaway turn committed")
+end)
+
+local function glob(names)
+  hooks.on_file_result("glob", { cwd = project, paths = names }, ctx)
+end
+
+local function deliver(path)
+  read(path)
+  hooks.on_file_result("read_file", { cwd = project, path = path }, ctx)
+end
+
+it("stores 200 matched paths per read file, read files first and nearest in reading order", function()
+  local names = {}
+  for i = 1, 300 do names[i] = ("match-%03d"):format(i); file(names[i]) end
+  deliver("match-300")
+  deliver("target")
+  glob(names)
+  deliver("match-299")
+  hooks.finish(ctx, "ok")
+  local targets = commits[1].targets
+  local edges = targets.target.edges
+  check(vim.tbl_count(edges) == 200, "read file did not store exactly 200 matches")
+  check(edges["match-300"] and edges["match-299"], "a matched file that the agent read was dropped")
+  check(edges["match-198"] and not edges["match-199"], "unread matches were not kept in match order")
+  check(vim.tbl_count(targets["match-299"].edges) == 200, "a second read file has a different limit")
+end)
+
+it("keeps the matched files read nearest to a file when more than 200 were read", function()
+  local names = {}
+  for i = 1, 230 do names[i] = ("match-%03d"):format(i); file(names[i]) end
+  glob(names)
+  for _, name in ipairs(names) do deliver(name) end
+  hooks.finish(ctx, "ok")
+  local targets = commits[1].targets
+  local first, last, middle = targets["match-001"].edges, targets["match-230"].edges, targets["match-110"].edges
+  check(first["match-201"] and not first["match-202"], "the first read did not keep the next 200 reads")
+  check(last["match-030"] and not last["match-029"], "the last read did not keep the previous 200 reads")
+  check(middle["match-010"] and middle["match-210"] and not middle["match-009"] and not middle["match-211"],
+    "a middle read did not keep 100 reads on each side")
+end)
+
+it("stores 200 paths per saved file and keeps the reads nearest to each save", function()
+  for i = 1, 210 do
+    file("read-" .. i)
+    read("read-" .. i)
+    if i == 180 or i % 30 == 0 then save("target") end
+  end
+  hooks.finish(ctx, "ok")
+  local edges = commits[1].targets.target.edges
+  check(vim.tbl_count(edges) == 200, "saved file did not store exactly 200 paths")
+  check(edges["read-210"] and edges["read-191"] and not edges["read-190"], "the final save did not keep its nearest reads")
+end)
+
+it("reports the first failed commit once and still raises no error", function()
+  local notices, notify = {}, vim.notify
+  vim.notify = function(message, level) notices[#notices + 1] = { message, level } end
+  package.loaded["straps_related.hooks"] = nil
+  local fresh = require("straps_related.hooks")
+  package.loaded["straps_related.store"].commit = function() error("straps-related: database is locked") end
+  local finished = true
+  for _ = 1, 2 do
+    fresh.start(ctx)
+    fresh.after_write("target", ctx)
+    finished = pcall(fresh.finish, ctx, "ok") and finished
+  end
+  vim.notify = notify
+  package.loaded["straps_related.hooks"] = hooks
+  check(finished, "a failed commit raised an error")
+  check(#notices == 1, "a failed commit did not notify exactly once")
+  check(notices[1] and notices[1][1]:find("could not save this run's file history: database is locked; ", 1, true) ~= nil,
+    "the notice omitted the reason")
+  check(notices[1] and notices[1][2] == vim.log.levels.WARN, "the notice is not a warning")
 end)
 
 it("suppresses cancelled and changed-directory contexts", function()

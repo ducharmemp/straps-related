@@ -19,7 +19,7 @@ end
 
 function M.resolve(root, path, cwd)
   if not M.safe(root) or not M.safe(path) or path:match("^%a[%w+.-]*://") then return end
-  if path:sub(1, 1) == "~" then path = vim.fn.expand(path) end
+  if path:sub(1, 1) == "~" then path = vim.fn.fnamemodify(path, ":p") end
   local absolute = path:sub(1, 1) == "/" and path or (cwd or root) .. "/" .. path
   local real = vim.uv.fs_realpath(absolute)
   if not M.safe(real) or real:sub(1, #root + 1) ~= root .. "/" then return end

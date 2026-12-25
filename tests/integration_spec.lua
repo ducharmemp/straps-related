@@ -294,13 +294,13 @@ if loop.observes_file_results then
     check(total == 2 and #rows == 1 and find(rows, "a.txt").reads == 2, "byte-truncated row became evidence")
   end)
 
-  it("learns all 500 displayed entries from a capped glob", function()
+  it("learns the first 200 displayed entries from a capped glob", function()
     local path = project()
     for i = 1, 501 do vim.fn.writefile({}, ("match-%03d.lua"):format(i)) end
     for _ = 1, 2 do run({ glob("*.lua"), read("target.txt") }) end
     local total, rows = query(path)
-    check(total == 2 and #rows == 500 and find(rows, "match-500.lua") and not find(rows, "match-501.lua"),
-      "glob discovery lost displayed matches or learned a capped match")
+    check(total == 2 and #rows == 200 and find(rows, "match-200.lua") and not find(rows, "match-201.lua"),
+      "glob discovery did not learn exactly the first 200 displayed matches")
   end)
 end
 

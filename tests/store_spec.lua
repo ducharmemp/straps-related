@@ -100,6 +100,67 @@ it('retains the newest 64 project writing turns and cascades removed observation
   assert.equals(1, raw('SELECT COUNT(*) FROM edges'))
 end)
 
+it('creates no new FFI type over 60 commits', function()
+  local spelling = 'int (*)(int)'
+  local function next_type_id()
+    spelling = spelling .. ' '
+    return tonumber(ffi.typeof(spelling))
+  end
+  commit({ ['peer.lua'] = { reads = 1, writes = 0 } })
+  local first = next_type_id()
+  local second = next_type_id()
+  for _ = 1, 60 do commit({ ['peer.lua'] = { reads = 1, writes = 0 } }) end
+  local third = next_type_id()
+  assert.is_true(second > first)
+  assert.equals(second - first, third - second)
+end)
+
+it('deletes projects whose newest turn is older than 90 days and keeps the rest', function()
+  local day = 24 * 60 * 60
+  local recent = base .. '/recent'
+  vim.fn.mkdir(recent, 'p', 448)
+  local edges = { ['peer.lua'] = { reads = 1, writes = 0 } }
+  for _ = 1, 2 do
+    store.commit(other, { ['other.lua'] = { writes = 1, edges = edges } })
+    store.commit(recent, { ['recent.lua'] = { writes = 1, edges = edges } })
+  end
+  local function age(path, days)
+    assert.equals(101, raw(("UPDATE turns SET saved_at=%d WHERE root='%s'"):format(os.time() - days * day, uv.fs_realpath(path))))
+  end
+  age(other, 91)
+  age(recent, 91)
+  assert.equals(101, raw(("UPDATE turns SET saved_at=%d WHERE id=(SELECT MAX(id) FROM turns WHERE root='%s')")
+    :format(os.time() - 89 * day, uv.fs_realpath(recent))))
+  commit()
+  assert.equals(0, store.query(other, 'other.lua'))
+  assert.equals(2, store.query(recent, 'recent.lua'))
+  assert.equals(1, store.query(root, 'target.lua'))
+  assert.equals(0, raw("SELECT COUNT(*) FROM targets WHERE path='other.lua'"))
+  assert.equals(2, raw('SELECT COUNT(*) FROM edges'))
+end)
+
+it('keeps a returning project whose earlier turns are older than 90 days', function()
+  commit()
+  assert.equals(101, raw('UPDATE turns SET saved_at=1'))
+  commit()
+  assert.equals(2, store.query(root, 'target.lua'))
+end)
+
+it('dates turns from a database without dates at the first commit and keeps them', function()
+  commit()
+  store.commit(other, { ['other.lua'] = { writes = 1, edges = {} } })
+  assert.equals(101, raw('ALTER TABLE turns DROP COLUMN saved_at'))
+  assert.equals(1, store.query(other, 'other.lua'))
+  local before = os.time()
+  commit()
+  assert.equals(2, store.query(root, 'target.lua'))
+  assert.equals(1, store.query(other, 'other.lua'))
+  assert.equals(3, raw('SELECT COUNT(*) FROM turns WHERE saved_at>=' .. before))
+  assert.equals(101, raw("INSERT INTO turns(root) VALUES ('/written-by-an-older-version')"))
+  commit()
+  assert.equals(1, raw("SELECT COUNT(*) FROM turns WHERE root='/written-by-an-older-version' AND saved_at>=" .. before))
+end)
+
 it('canonicalizes roots and persists across module reloads', function()
   commit()
   package.loaded['straps_related.store'] = nil

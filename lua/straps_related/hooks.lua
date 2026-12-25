@@ -1,6 +1,8 @@
 local M = {}
 local paths = require("straps_related.paths")
 local turns = {}
+local edge_limit = 200
+local failure_reported = false
 local group = vim.api.nvim_create_augroup("straps_related", { clear = true })
 vim.api.nvim_create_autocmd("BufWipeout", { group = group, callback = function(event) turns[event.buf] = nil end })
 
@@ -45,7 +47,7 @@ local function access(turn, path, write)
   local seen = turn.seen[path]
   if not seen then
     if vim.tbl_count(turn.seen) >= 256 then return false end
-    seen = {}
+    seen = { order = vim.tbl_count(turn.seen) + 1 }
     turn.seen[path] = seen
   end
   seen.write = seen.write or write
@@ -64,8 +66,11 @@ function M.after_write(path, ctx)
   if not path then return end
   local target = turn.targets[path] or { writes = 0, edges = {} }
   target.writes = target.writes + 1
-  for _, peer in ipairs(turn.recent) do
-    if peer ~= path then
+  local stored = vim.tbl_count(target.edges)
+  for i = #turn.recent, 1, -1 do
+    local peer = turn.recent[i]
+    if peer ~= path and (target.edges[peer] or stored < edge_limit) then
+      if not target.edges[peer] then stored = stored + 1 end
       local edge = target.edges[peer] or { reads = 0, writes = 0 }
       local kind = turn.seen[peer].write and "writes" or "reads"
       edge[kind] = edge[kind] + 1
@@ -123,27 +128,33 @@ function M.on_file_result(name, files, ctx)
   end
 end
 
+local function nearest_first(turn, path)
+  local origin = turn.seen[path].order
+  local accessed, matched = {}, {}
+  for _, peer in ipairs(turn.discovered) do
+    if peer ~= path then table.insert(turn.seen[peer] and accessed or matched, peer) end
+  end
+  table.sort(accessed, function(a, b)
+    local first, second = turn.seen[a].order, turn.seen[b].order
+    local near, far = math.abs(first - origin), math.abs(second - origin)
+    if near == far then return first < second end
+    return near < far
+  end)
+  return vim.list_extend(accessed, matched)
+end
+
 local function merge_discoveries(turn)
-  if #turn.discovered == 0 or next(turn.reads) == nil then return end
-  local remaining = 65536
-  for _, target in pairs(turn.targets) do remaining = remaining - 1 - vim.tbl_count(target.edges) end
-  local reads = vim.tbl_keys(turn.reads)
-  table.sort(reads)
-  for _, path in ipairs(reads) do
-    local target = turn.targets[path]
-    for _, peer in ipairs(turn.discovered) do
-      if remaining == 0 then return end
-      if peer ~= path and (not target or not target.edges[peer]) then
-        if not target then
-          if remaining < 2 then break end
-          target = { writes = 0, edges = {} }
-          turn.targets[path] = target
-          remaining = remaining - 1
-        end
+  for path in pairs(turn.reads) do
+    local target = turn.targets[path] or { writes = 0, edges = {} }
+    local stored = vim.tbl_count(target.edges)
+    for _, peer in ipairs(nearest_first(turn, path)) do
+      if stored >= edge_limit then break end
+      if not target.edges[peer] then
         target.edges[peer] = { reads = 1, writes = 0 }
-        remaining = remaining - 1
+        stored = stored + 1
       end
     end
+    if stored > 0 then turn.targets[path] = target end
   end
 end
 
@@ -154,7 +165,11 @@ function M.finish(ctx, reason)
   if reason ~= "ok" then return end
   merge_discoveries(turn)
   if next(turn.targets) == nil then return end
-  pcall(require("straps_related.store").commit, turn.root, turn.targets)
+  local saved, err = pcall(require("straps_related.store").commit, turn.root, turn.targets)
+  if saved or failure_reported then return end
+  failure_reported = true
+  vim.notify("straps-related: could not save this run's file history: " .. tostring(err):gsub("^.-straps%-related: ", "")
+    .. "; later failures in this Neovim are not reported", vim.log.levels.WARN)
 end
 
 return M

@@ -2,6 +2,7 @@ local ffi = require('ffi')
 local uv = vim.uv or vim.loop
 local M = {}
 local sqlite
+local project_lifetime = 90 * 24 * 60 * 60
 
 ffi.cdef([[
 typedef struct sqlite3 sqlite3;
@@ -19,6 +20,8 @@ int64_t sqlite3_column_int64(sqlite3_stmt *, int);
 const unsigned char *sqlite3_column_text(sqlite3_stmt *, int);
 int64_t sqlite3_last_insert_rowid(sqlite3 *);
 ]])
+
+local copy_text = ffi.cast('void (*)(void *)', -1)
 
 local function library()
   if not sqlite then
@@ -138,7 +141,7 @@ local function statement(db, sql, args, collect)
   local ok, result = pcall(function()
     for i, value in ipairs(args or {}) do
       if type(value) == 'string' then
-        rc = lib.sqlite3_bind_text(stmt, i, value, #value, ffi.cast('void (*)(void *)', -1))
+        rc = lib.sqlite3_bind_text(stmt, i, value, #value, copy_text)
       else
         rc = lib.sqlite3_bind_int64(stmt, i, value)
       end
@@ -185,14 +188,19 @@ function M.commit(root, targets)
   return connection(path, true, function(db)
     statement(db, 'BEGIN IMMEDIATE')
     local ok, err = pcall(function()
-      statement(db, 'CREATE TABLE IF NOT EXISTS turns (id INTEGER PRIMARY KEY, root TEXT NOT NULL)')
+      statement(db, 'CREATE TABLE IF NOT EXISTS turns (id INTEGER PRIMARY KEY, root TEXT NOT NULL, saved_at INTEGER)')
+      local dated = statement(db, "SELECT COUNT(*) FROM pragma_table_info('turns') WHERE name='saved_at'", nil,
+        function(stmt, lib) return tonumber(lib.sqlite3_column_int64(stmt, 0)) end)[1]
+      if dated == 0 then statement(db, 'ALTER TABLE turns ADD COLUMN saved_at INTEGER') end
+      local now = os.time()
+      statement(db, 'UPDATE turns SET saved_at=? WHERE saved_at IS NULL', { now })
       statement(db, 'CREATE INDEX IF NOT EXISTS turns_root ON turns(root,id)')
       statement(db, [[CREATE TABLE IF NOT EXISTS targets (turn INTEGER NOT NULL REFERENCES turns(id) ON DELETE CASCADE,
         path TEXT NOT NULL, writes INTEGER NOT NULL, PRIMARY KEY(turn,path))]])
       statement(db, [[CREATE TABLE IF NOT EXISTS edges (turn INTEGER NOT NULL, target TEXT NOT NULL,
         path TEXT NOT NULL, reads INTEGER NOT NULL, writes INTEGER NOT NULL, PRIMARY KEY(turn,target,path),
         FOREIGN KEY(turn,target) REFERENCES targets(turn,path) ON DELETE CASCADE)]])
-      statement(db, 'INSERT INTO turns(root) VALUES (?)', { root })
+      statement(db, 'INSERT INTO turns(root,saved_at) VALUES (?,?)', { root, now })
       local turn = tonumber(library().sqlite3_last_insert_rowid(db))
       for target, record in pairs(targets) do
         statement(db, 'INSERT INTO targets(turn,path,writes) VALUES (?,?,?)', { turn, target, record.writes })
@@ -203,6 +211,8 @@ function M.commit(root, targets)
       end
       statement(db, 'DELETE FROM turns WHERE root=? AND id NOT IN (SELECT id FROM turns WHERE root=? ORDER BY id DESC LIMIT 64)',
         { root, root })
+      statement(db, 'DELETE FROM turns WHERE root IN (SELECT root FROM turns GROUP BY root HAVING MAX(saved_at)<?)',
+        { now - project_lifetime })
       statement(db, 'COMMIT')
     end)
     if not ok then pcall(statement, db, 'ROLLBACK'); error(err, 0) end
