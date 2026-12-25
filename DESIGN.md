@@ -4,11 +4,17 @@ The plugin learns project-local file associations from completed runs with a sav
 
 ## Activation and boundaries
 
-Trusted configuration calls `require('straps_related').setup({limit=5})` after Straps setup. Requiring the module alone leaves the plugin inactive. Runtime hooks observe successful file accesses and completed turns. Restricted contexts suppress collection and lookup. Guard registration, including the classifier guard, does not suppress eligible sessions. Storage errors suppress plugin behavior instead of failing the underlying tool. The first failed commit in a Neovim process shows one warning.
+Trusted configuration calls `require('straps_related').setup({limit=5})` after Straps setup. Requiring the module alone leaves the plugin inactive. Runtime hooks observe successful file accesses and completed turns. Restricted contexts suppress history collection and history lookup. Semantic search accepts any Straps session, including subagents, and the permission gate decides which session may call the tool. Guard registration, including the classifier guard, does not suppress eligible sessions. Storage errors suppress plugin behavior instead of failing the underlying tool. The first failed commit in a Neovim process shows one warning.
 
 ## History and ranking
 
 Each project retains 64 completed association turns across both saved writes and read/glob associations. Each write associates its target with the last 32 distinct prior direct accesses in that turn. Each successful default read adds associations from its file to the eligible peers discovered by default glob in the same turn, regardless of call order. A glob alone creates no edges. The plugin considers up to 500 distinct glob peers per turn. A turn stores at most 200 peers for each target. Saved-write associations take priority, then glob peers that the turn also accessed, nearest in access order, then the other glob peers in glob order. The limit bounds the commit, which runs on the main thread. A target loses the glob peers past the limit. A candidate requires evidence from at least two prior association turns. Ranking counts distinct turns with read-only and write associations, weighted 1:2. Hint output contains at most five paths and 384 bytes, once per source per turn. These bounds keep file associations separate from transcript content.
+
+## Semantic index
+
+One background process per project builds the index. It holds a lock on a file, and the operating system releases the lock when the process ends. The process holds no database transaction while it encodes, and it commits each file separately, so a stopped run loses one file and a search can read at any time. A search encodes only the query. It reads the model identity and the vectors in one transaction, so it never ranks vectors from another model. A result states its coverage, because a missing hit in a partial index does not show that something is absent.
+
+The first agent run starts indexing, so opening Neovim in a directory or changing directory never indexes it. Automatic indexing skips the home directory, the directories above it, and any unmarked path that has a component starting with a dot, which can hold private keys.
 
 ## Persistence
 

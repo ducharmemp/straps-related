@@ -228,6 +228,22 @@ it('bounds lock contention and releases failed connections', function()
   assert.equals(2, store.query(root, 'target.lua'))
 end)
 
+it('accepts a journal that another process is deleting', function()
+  local lstat = uv.fs_lstat
+  local links = 0
+  uv.fs_lstat = function(path)
+    if not path:find('-journal', 1, true) then return lstat(path) end
+    return { type = 'file', uid = uv.getuid(), mode = 33152, nlink = links }
+  end
+  local accepted = pcall(commit)
+  links = 2
+  local linked = pcall(commit)
+  uv.fs_lstat = lstat
+  assert.is_true(accepted)
+  assert.is_false(linked)
+  assert.equals(1, raw('SELECT COUNT(*) FROM turns'))
+end)
+
 it('keeps independently running commits atomic', function()
   commit()
   local script = [[package.path='./lua/?.lua;./lua/?/init.lua;'..package.path

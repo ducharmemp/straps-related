@@ -11,8 +11,11 @@ function M.setup(value)
       for _, field in ipairs({ "helper", "model", "tokenizer" }) do
         assert(type(item[field]) == "string" and item[field]:sub(1, 1) == "/", "straps-related: expected absolute " .. field .. " path")
       end
-      assert(vim.tbl_count(item) == 3, "straps-related: unknown semantic option")
-      candidate.semantic = vim.deepcopy(item)
+      for option in pairs(item) do
+        assert(vim.tbl_contains({ "helper", "model", "tokenizer", "preload" }, option), "straps-related: unknown semantic option " .. tostring(option))
+      end
+      assert(item.preload == nil or type(item.preload) == "boolean", "straps-related: semantic.preload must be a boolean")
+      candidate.semantic = vim.tbl_extend("force", { preload = true }, vim.deepcopy(item))
     else
       assert(key == "limit", "straps-related: unknown option " .. tostring(key))
       assert(type(item) == "number" and item % 1 == 0 and item >= 1 and item <= 5,
@@ -49,15 +52,15 @@ function M.setup(value)
     end
   end
   config = candidate
-  function M.status()
+  return M
+end
+
+function M.status()
   local registered = config ~= nil
   for name, definition in pairs(installed) do
     registered = registered and vim.deep_equal(require("straps.registry").get(name), definition)
   end
   return { configured = config ~= nil, registered = registered }
-end
-
-return M
 end
 
 function M.config()

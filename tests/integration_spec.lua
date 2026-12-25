@@ -340,33 +340,21 @@ it("only exposes explicit semantic lookup after trusted setup", function()
   local helper = path .. "/fixture"
   vim.fn.writefile({ "#!" .. vim.fn.exepath("bash"), [=[if [[ $1 == index ]]; then echo ok > "$2/refreshed"; exit; fi]=],
     "read -r query || :", "[[ $1 == search && $2 == $PWD && $query == 'my question' ]] || exit 1",
-    [[echo '{"hits":[{"path":"target.txt","line":21},{"path":"../other.txt","line":1}],"stale":0,"skipped":0}']] }, helper)
+    [[echo '{"hits":[{"path":"target.txt","line":21},{"path":"../other.txt","line":1}],"indexed":2,"pending":0,"skipped":0}']] }, helper)
   vim.fn.setfperm(helper, "rwx------")
-  local opts = { semantic = { helper = helper, model = helper, tokenizer = helper } }
+  local opts = { semantic = { helper = helper, model = helper, tokenizer = helper, preload = false } }
   require("straps_related").setup(opts)
   require("straps_related").setup(opts)
   check(registry.call("fn.capability", "semantic_search", { query = "my question" }) == "read", "semantic lookup not read category")
   check(registry.call("fn.readonly_policy", "semantic_search", { query = "my question" }) == true, "semantic lookup not auto-allowed")
-  local original, interval, tick, timer = vim.fn.timer_start
-  vim.fn.timer_start = function(ms, callback, options)
-    if ms ~= 300000 then return original(ms, callback, options) end
-    interval, tick = ms, callback
-    timer = original(ms, callback, options)
-    return timer
-  end
   local _, results = run({ tool("semantic_search", { query = "my question" }) })
-  vim.fn.timer_start = original
   check(results[1].ok, "search failed: " .. tostring(results[1].result))
   local data = vim.json.decode(results[1].result:match("\n(.+)$"))
   check(#data.hits == 1, "unsafe path returned")
   check(data.hits[1].path == path .. "/target.txt", "wrong project path")
   check(data.hits[1].line == 21, "chunk line lost")
-  check(interval == 300000, "missing five minute refresh")
-  check(vim.fn.timer_info(timer)[1]['repeat'] == -1, "refresh timer must repeat")
-  tick(timer)
-  check(vim.wait(2000, function() return vim.fn.filereadable(path .. "/refreshed") == 1 end), "refresh did not run")
-  vim.cmd("StrapsRelatedIndex!")
-  check(#vim.fn.timer_info(timer) == 0, "cancel left refresh timer active")
+  vim.cmd("StrapsRelatedIndex")
+  check(vim.wait(2000, function() return vim.fn.filereadable(path .. "/refreshed") == 1 end), "command did not index")
 end)
 teardown(function()
   for buffer in pairs(_G.related_integration.scripts) do

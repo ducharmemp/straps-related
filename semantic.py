@@ -1,3 +1,6 @@
+import contextlib
+import dataclasses
+import fcntl
 import hashlib
 import json
 import os
@@ -6,55 +9,95 @@ import sqlite3
 import subprocess
 import sys
 
+FILE_BYTES = 1024**2
+TEXT_BYTES = 64 * 1024**2
+LISTING_BYTES = 4 * 1024**2
+CHUNK_LIMIT = 40000
+CHUNK_LINES = 20
+LARGE_FILE_CHUNKS = 100
+INDEX_HELD = 75
+DATABASE_LOCKED = 76
+
+
+@dataclasses.dataclass
+class Project:
+    files: dict
+    skipped: int
+    unread: set
+    partial: bool
+
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def sources(root):
+def chunk_count(lines):
+    return (len(lines) + CHUNK_LINES - 1) // CHUNK_LINES
+
+
+def load(root, name):
+    path = root / name
+    if (not name.isprintable() or '\\' in name or not path.is_relative_to(root)
+            or path.resolve() != path or not path.is_file() or path.stat().st_size > FILE_BYTES):
+        return None
+    with path.open('rb') as stream:
+        data = stream.read(FILE_BYTES + 1)
+        modified = os.fstat(stream.fileno()).st_mtime_ns
+    if not data.strip() or b'\0' in data or len(data) > FILE_BYTES:
+        return None
+    try:
+        lines = data.decode().split('\n')
+    except UnicodeError:
+        return None
+    if lines[-1] == '':
+        lines.pop()
+    return {'hash': digest(data), 'lines': lines, 'bytes': len(data), 'modified': modified}
+
+
+def listed(root):
     args = ['rg', '--no-config', '--files', '-0']
+    if not any((root / marker).exists() for marker in ('.git', '.jj')):
+        args.append('--no-require-git')
     with subprocess.Popen(args, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
-        listing = proc.stdout.read(2**20 + 1)
-        if len(listing) > 2**20:
+        listing = proc.stdout.read(LISTING_BYTES + 1)
+        if len(listing) > LISTING_BYTES:
             proc.kill()
-            raise ValueError('file list exceeds 1 MiB')
-        if proc.wait() not in (0, 1):
+            raise ValueError(f'file list exceeds {LISTING_BYTES // 1024**2} MiB')
+        code = proc.wait()
+        if code not in (0, 1) and not (code == 2 and listing):
             raise ValueError('rg failed')
-    files = {}
-    skipped = size = chunks = 0
-    for raw in sorted(listing.split(b'\0')[:-1]):
+    return sorted(listing.split(b'\0')[:-1]), code == 2
+
+
+def scan(root):
+    names, partial = listed(root)
+    files, unread = {}, set()
+    size = chunks = 0
+    for raw in names:
+        name = raw.decode(errors='replace')
         try:
-            name = raw.decode()
-            path = root / name
-            if (not name.isprintable() or '\\' in name or not path.is_relative_to(root)
-                    or path.resolve() != path or not path.is_file() or path.stat().st_size > 1024**2):
-                skipped += 1
-                continue
-            with path.open('rb') as stream:
-                data = stream.read(1024**2 + 1)
-            if not data.strip() or b'\0' in data or len(data) > 1024**2:
-                skipped += 1
-                continue
-            lines = data.decode().split('\n')
-            if lines[-1] == '':
-                lines.pop()
-            size += len(data)
-            chunks += (len(lines) + 19) // 20
-            if size > 16 * 1024**2 or chunks > 20000:
-                raise ValueError('project exceeds 16 MiB or 20000 chunks')
-            files[name] = digest(data), lines
-        except (OSError, UnicodeError):
-            skipped += 1
-    return files, skipped
+            source = load(root, name)
+        except OSError:
+            unread.add(name)
+            continue
+        if source is None:
+            continue
+        count = chunk_count(source['lines'])
+        size += source['bytes']
+        chunks += count
+        if size > TEXT_BYTES or chunks > CHUNK_LIMIT:
+            raise ValueError(f'project exceeds {TEXT_BYTES // 1024**2} MiB or {CHUNK_LIMIT} chunks')
+        files[name] = {'hash': source['hash'], 'chunks': count, 'modified': source['modified']}
+    return Project(files, len(names) - len(files), unread, partial)
 
 
-def encoder(model, tokenizer):
+def encoder(model, tokenizer, threads):
     import numpy as np
     import onnxruntime as ort
     from tokenizers import Tokenizer
 
     opts = ort.SessionOptions()
-    opts.intra_op_num_threads = 6
+    opts.intra_op_num_threads = threads
     session = ort.InferenceSession(model, opts, providers=['CPUExecutionProvider'])
     tokens = Tokenizer.from_str(tokenizer.decode())
     tokens.enable_truncation(max_length=256)
@@ -71,86 +114,158 @@ def encoder(model, tokenizer):
     return encode
 
 
-def update(db, identity, files, encode):
-    db.execute('CREATE TABLE IF NOT EXISTS metadata (identity TEXT)')
-    db.execute('CREATE TABLE IF NOT EXISTS chunks (path TEXT, hash TEXT, line INTEGER, vector BLOB, PRIMARY KEY(path,line))')
-    if db.execute('SELECT identity FROM metadata').fetchone() != (identity,):
-        db.execute('DELETE FROM chunks')
-        db.execute('DELETE FROM metadata')
-        db.execute('INSERT INTO metadata VALUES (?)', (identity,))
-    old = dict(db.execute('SELECT path, hash FROM chunks WHERE line=1'))
-    for path in old:
-        if path not in files or files[path][0] != old[path]:
-            db.execute('DELETE FROM chunks WHERE path=?', (path,))
-    changed = 0
-    for path, (sha, lines) in files.items():
-        if old.get(path) == sha:
+@contextlib.contextmanager
+def transaction(db, mode):
+    db.execute('BEGIN ' + mode)
+    try:
+        yield
+    except BaseException:
+        if db.in_transaction:
+            db.execute('ROLLBACK')
+        raise
+    db.execute('COMMIT')
+
+
+def connect(path, mode, timeout):
+    db = sqlite3.connect(f'{path.as_uri()}?mode={mode}', uri=True, isolation_level=None, timeout=timeout)
+    db.execute('PRAGMA trusted_schema=OFF')
+    return db
+
+
+def prepare(db, identity, project):
+    with transaction(db, 'IMMEDIATE'):
+        db.execute('CREATE TABLE IF NOT EXISTS metadata (identity TEXT)')
+        db.execute('CREATE TABLE IF NOT EXISTS chunks (path TEXT, hash TEXT, line INTEGER, vector BLOB, PRIMARY KEY(path,line))')
+        if db.execute('SELECT identity FROM metadata').fetchone() != (identity,):
+            db.execute('DELETE FROM chunks')
+            db.execute('DELETE FROM metadata')
+            db.execute('INSERT INTO metadata VALUES (?)', (identity,))
+        stored = dict(db.execute('SELECT path, hash FROM chunks WHERE line=1'))
+        if not project.partial:
+            gone = stored.keys() - project.files.keys() - project.unread
+            db.executemany('DELETE FROM chunks WHERE path=?', [(path,) for path in gone])
+    return stored
+
+
+def index(db, root, identity, encode, wanted=lambda: True):
+    project = scan(root)
+    files, skipped = project.files, project.skipped
+    stored = prepare(db, identity, project)
+    changed = [name for name, source in files.items() if stored.get(name) != source['hash']]
+    changed.sort(key=lambda name: (max(files[name]['chunks'], LARGE_FILE_CHUNKS), -files[name]['modified']))
+    recomputed = 0
+    for name in changed:
+        if not wanted():
+            break
+        try:
+            source = load(root, name)
+        except OSError:
+            source = None
+        if source is None:
+            skipped += 1
             continue
-        changed += 1
-        for start in range(0, len(lines), 20):
-            vector = encode('\n'.join(lines[start:start+20]))
-            db.execute('INSERT INTO chunks VALUES (?,?,?,?)', (path, sha, start+1, vector))
-    return {'indexed': len(files), 'recomputed': changed}
+        lines, rows = source['lines'], []
+        for start in range(0, len(lines), CHUNK_LINES):
+            if not wanted():
+                break
+            rows.append((name, source['hash'], start + 1, encode('\n'.join(lines[start:start + CHUNK_LINES]))))
+        if len(rows) < chunk_count(lines):
+            break
+        with transaction(db, 'IMMEDIATE'):
+            db.execute('DELETE FROM chunks WHERE path=?', (name,))
+            db.executemany('INSERT INTO chunks VALUES (?,?,?,?)', rows)
+        recomputed += 1
+    return {'indexed': len(files) - len(changed) + recomputed, 'recomputed': recomputed, 'skipped': skipped}
 
 
-def search(db, identity, files, embedding):
+def rank(db, identity, files, embedding):
     import numpy as np
 
-    if db.execute('SELECT identity FROM metadata').fetchone() != (identity,):
-        raise ValueError('model changed; run :StrapsRelatedIndex')
     vector = np.frombuffer(embedding, dtype='<f4')
     best = {}
-    indexed = set()
-    for path, sha, line, blob in db.execute('SELECT path, hash, line, vector FROM chunks ORDER BY path,line'):
-        indexed.add(path)
-        if path in files and files[path][0] == sha:
-            score = float(vector @ np.frombuffer(blob, dtype='<f4'))
-            if path not in best or score > best[path][0]:
-                best[path] = score, line
+    with transaction(db, 'DEFERRED'):
+        tables = {name for name, in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if {'metadata', 'chunks'} <= tables and db.execute('SELECT identity FROM metadata').fetchone() == (identity,):
+            for path, sha, line, blob in db.execute('SELECT path, hash, line, vector FROM chunks ORDER BY path,line'):
+                if path in files and files[path]['hash'] == sha:
+                    score = float(vector @ np.frombuffer(blob, dtype='<f4'))
+                    if path not in best or score > best[path][0]:
+                        best[path] = score, line
+    return best
+
+
+def search(path, root, identity, encode, query):
+    best = {}
+    if path.exists():
+        embedding = encode('Represent this query for searching relevant code: ' + query)
+        project = scan(root)
+        with contextlib.closing(connect(path, 'rw', 5)) as db:
+            db.execute('PRAGMA query_only=ON')
+            best = rank(db, identity, project.files, embedding)
+    else:
+        project = scan(root)
     ranked = sorted(best, key=lambda name: -best[name][0])[:5]
-    return {'stale': len(indexed.union(files)) - len(best), 'hits': [{'path': p, 'line': best[p][1]} for p in ranked]}
+    return {'hits': [{'path': name, 'line': best[name][1]} for name in ranked],
+            'indexed': len(best), 'pending': len(project.files) - len(best), 'skipped': project.skipped}
 
 
-def refresh(db, root, identity, encode, query=None):
-    with db:
-        db.execute('BEGIN IMMEDIATE')
-        files, skipped = sources(root)
-        result = update(db, identity, files, encode)
-        if query is not None:
-            embedding = encode('Represent this query for searching relevant code: ' + query)
-            files, skipped = sources(root)
-            result.update(search(db, identity, files, embedding))
-        return dict(result, skipped=skipped)
+@contextlib.contextmanager
+def exclusive(path):
+    descriptor = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            sys.exit(INDEX_HELD)
+        yield
+    finally:
+        os.close(descriptor)
+
 
 def main(action, root, state, model_path, tokenizer_path):
     root = Path(root).resolve(strict=True)
     if root == Path('/') or action not in ('index', 'search'):
         raise ValueError('invalid project or operation')
-    path = Path(state) / (digest(os.fsencode(root)) + '.sqlite3')
+    path = Path(state).absolute() / (digest(os.fsencode(root)) + '.sqlite3')
     if path.is_symlink() or path.parent.is_symlink():
         raise ValueError('invalid index path')
-    model, tokenizer = Path(model_path).read_bytes(), Path(tokenizer_path).read_bytes()
-    identity = 'v1:' + digest(model) + digest(tokenizer)
-    def encode(text):
-        nonlocal runner
-        if runner is None:
-            runner = encoder(model, tokenizer)
-        return runner(text)
-    runner = None
+
+    def backend(threads):
+        model, tokenizer = Path(model_path).read_bytes(), Path(tokenizer_path).read_bytes()
+        runner = None
+
+        def encode(text):
+            nonlocal runner
+            if runner is None:
+                runner = encoder(model, tokenizer, threads)
+            return runner(text)
+        return 'v1:' + digest(model) + digest(tokenizer), encode
+
+    if action == 'search':
+        query = sys.stdin.read(1024)
+        return search(path, root, *backend(6), query)
+    parent = int(os.environ.get('STRAPS_RELATED_OWNER') or os.getppid())
+    if parent != os.getppid():
+        raise ValueError('the helper wrapper must start Python with exec')
+    os.nice(19)
     os.umask(0o077)
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    with sqlite3.connect(path) as db:
-        db.execute('PRAGMA trusted_schema=OFF')
-        query = sys.stdin.read(1024) if action == 'search' else None
-        print(json.dumps(refresh(db, root, identity, encode, query)))
+    with exclusive(path.with_suffix('.lock')):
+        with contextlib.closing(connect(path, 'rwc', 30)) as db:
+            return index(db, root, *backend(2), wanted=lambda: os.getppid() == parent)
+
+
+def run(arguments):
+    try:
+        print(json.dumps(main(*arguments)))
+    except sqlite3.OperationalError as error:
+        if error.sqlite_errorcode & 0xff != sqlite3.SQLITE_BUSY:
+            raise
+        print('index database is locked by another process', file=sys.stderr)
+        sys.exit(DATABASE_LOCKED)
+    except ValueError as error:
+        sys.exit(str(error))
 
 
 if __name__ == '__main__':
-    try:
-        main(*sys.argv[1:])
-    except sqlite3.OperationalError as error:
-        if error.sqlite_errorcode == sqlite3.SQLITE_BUSY:
-            sys.exit(75)
-        raise
-    except ValueError as error:
-        sys.exit(str(error))
+    run(sys.argv[1:])

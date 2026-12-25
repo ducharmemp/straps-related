@@ -1,4 +1,5 @@
 local M = {}
+local markers = { ".jj", ".git", ".straps.lua", ".hg", ".svn" }
 
 function M.safe(path)
   return type(path) == "string" and path ~= "" and #path <= 4096 and not path:find("[%z\1-\31\127]")
@@ -11,10 +12,14 @@ function M.project()
   if not M.safe(cwd) or cwd ~= vim.fn.getcwd(-1, -1) then return end
   cwd = vim.uv.fs_realpath(cwd)
   if not cwd then return end
-  local marker = vim.fs.find({ ".jj", ".git", ".straps.lua", ".hg", ".svn" }, { upward = true, path = cwd })[1]
+  local marker = vim.fs.find(markers, { upward = true, path = cwd })[1]
   local root = marker and vim.uv.fs_realpath(vim.fs.dirname(marker)) or cwd
   if not M.safe(root) or root == "/" then return end
   return root, cwd
+end
+
+function M.marked(root)
+  return vim.iter(markers):any(function(name) return vim.uv.fs_stat(root .. "/" .. name) ~= nil end)
 end
 
 function M.resolve(root, path, cwd)

@@ -35,6 +35,7 @@ end
 
 function M.start(ctx)
   if type(ctx) == "table" then turns[ctx.bufnr] = nil end
+  pcall(function() require("straps_related.semantic").preload(ctx) end)
   local ok, allowed = pcall(eligible, ctx)
   if not ok or not allowed or vim.tbl_count(turns) >= 128 then return end
   local root, cwd = paths.project()

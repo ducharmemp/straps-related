@@ -14,9 +14,9 @@ When the agent reads a file with `read_file`, the tool result ends with a footer
 
 The footer's first line marks the lines as untrusted path data from history, so the agent treats them as file names and not as instructions; `:help straps-related-hints` explains the counts.
 
-Semantic search is optional. It uses a local embedding model, which turns text into vectors so that code and descriptions with similar meaning get similar vectors. The model indexes the project on your CPU, and the agent can ask for "the code that saves related file history" and get back up to five project files in any programming language.
+Semantic search is optional. It uses a local embedding model, which turns text into vectors so that code and descriptions with similar meaning get similar vectors. The model indexes the project on your CPU in the background, starting at the first agent run in a project, and the agent can ask for "the code that saves related file history" and get back up to five project files in any programming language.
 
-straps-related makes no network requests of its own. Straps sends this extension's tool definition, its search results and the footers it adds to `read_file` results to your session's provider with the rest of the session; the extension sends nothing else and costs nothing on its own. It keeps its history and the semantic index in SQLite under `stdpath('state')/straps-related` (see `:help straps-related-data`). The straps-suite Nix build downloads the semantic search model and tokenizer from huggingface.co; a standalone install downloads them once by the steps in `:help straps-related-semantic-setup`.
+straps-related makes no network requests of its own. Straps sends this extension's tool definition, its system prompt section, its search results and the footers it adds to `read_file` results to your session's provider with the rest of the session; the extension sends nothing else and costs nothing on its own. It keeps its history and the semantic index in SQLite under `stdpath('state')/straps-related` (see `:help straps-related-data`). The straps-suite Nix build downloads the semantic search model and tokenizer from huggingface.co; a standalone install downloads them once by the steps in `:help straps-related-semantic-setup`.
 
 ## Requirements
 
@@ -50,7 +50,7 @@ require('straps_related').setup({ semantic = {
 } })
 ```
 
-Build the helper with `nix build github:ducharmemp/straps-related#semantic -o result-semantic`. The download links, the SHA-256 hashes and the setup without Nix are in [doc/straps-related.txt](doc/straps-related.txt), which is `:help straps-related-semantic-setup` once the extension is installed. The first search can take minutes while the index builds.
+Build the helper with `nix build github:ducharmemp/straps-related#semantic -o result-semantic`. The download links, the SHA-256 hashes and the setup without Nix are in [doc/straps-related.txt](doc/straps-related.txt), which is `:help straps-related-semantic-setup` once the extension is installed. The first index of a large project can take more than an hour. Searches work during that time and state how many files the index covers. Set `preload = false` in the `semantic` table to index only after a search or `:StrapsRelatedIndex`.
 
 ## Standalone install
 
@@ -107,7 +107,7 @@ If the SQLite library is not where the dynamic loader finds it, set `STRAPS_RELA
 ## Configuration
 
 - `limit`: hints per file, an integer from 1 to 5 (default 5).
-- `semantic`: the three paths that turn on semantic search.
+- `semantic`: the three paths that turn on semantic search, and `preload` (default `true`), which starts background indexing at the first agent run.
 
 See `:help straps-related` for every option and the ranking rules.
 

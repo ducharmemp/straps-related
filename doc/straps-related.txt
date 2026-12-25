@@ -190,35 +190,67 @@ With semantic search on, the agent gets the `semantic_search` tool. It finds
 saved project files in any programming language by an English description
 and returns up to five paths with chunk start lines.
 
-Each search updates the index in a background process before ranking. The
-agent waits for the results. The first search can take minutes. After a
-search or a preload, the extension refreshes the index of the current project
-every five minutes while that project stays current. SQLite commits each
-update as one transaction.
+A background process builds the index. The first agent run in a project
+starts it, including a subagent's run, and opening Neovim does not. A search
+never waits for the index: it ranks the files indexed so far. While files are
+missing from the index, the first line of the result states how many files it
+covers. After the first index, the extension refreshes the index of the
+current project every five minutes. |straps-related-preload| turns off the
+start at agent runs.
+
+The first index of a large project can take more than an hour. The process
+runs at the lowest priority with two threads, saves each file as it finishes,
+and continues from there after a restart. It indexes files of up to 100 chunks
+first, newest first, then larger files, smallest first. One process at a time
+indexes a project. If another Neovim is indexing it, this one tries again
+later. One Neovim indexes one project at a time. Starting to index another
+project stops the current one, and its finished files stay indexed.
+
+                                                    *straps-related-excluded*
+Background indexing covers any project directory, with or without a `.git` or
+`.jj` directory. It skips your home directory, the directories above it, and
+any path without a project marker that has a component starting with a dot,
+such as `~/.ssh`. A project marker is `.jj`, `.git`, `.straps.lua`, `.hg` or
+`.svn`. A hidden directory with a marker is indexed. |:StrapsRelatedIndex|
+indexes a skipped directory anyway, except `/`, and allows automatic refreshes
+of it until Neovim exits.
+
+If indexing fails, one warning shows the reason, and the extension does not
+try that project again until you run |:StrapsRelatedIndex| or restart Neovim.
 
 The tool declares the `read` permission category, so a top-level session
-runs it without a confirmation prompt. Only the sessions that take part in
-hints (see |straps-related-hints|) can query the index.
+runs it without a confirmation prompt. Subagents that may use `read` tools can
+search too. At most two searches run at once in a Neovim; the rest wait.
+
+If the helper, model and tokenizer exist, the system prompt of each new
+session that offers the tool gets a "Semantic search" section, which tells the
+agent when to use the tool. Sessions created earlier keep their prompt.
 
 Search details:
 - A query is 1 to 1024 bytes.
 - Results are ranked by the best matching 20-line chunk, and each result
   reports that chunk's first line.
 - The encoder uses up to 256 tokens per chunk or prefixed query.
-- Each search checks file hashes and leaves out stale entries. Unsaved edits
-  do not affect the results.
+- Each search checks file hashes and leaves out files that changed since they
+  were indexed. Unsaved edits do not affect the results.
 
 What the helper indexes:
 - Every file that `rg --files` lists with its default ignore rules, in any
-  programming language.
+  programming language. `.gitignore` and `.ignore` apply in every project.
+  Outside a Git or Jujutsu repository, `.gitignore` files in the directories
+  above the project apply too.
 - It skips symlinks, empty files, binary or invalid UTF-8 input, and files
   over 1 MiB.
-- Limits: 1 MiB of listed paths, 16 MiB of eligible input and 20000 chunks.
+- Limits: 4 MiB of listed paths, 64 MiB of eligible input and 40000 chunks.
+  The extension does not index a project over a limit, and searches in that
+  project fail with the reason.
 - Changing the model or tokenizer requires reindexing.
 
 The helper runs on the CPU. Each refresh reads the model and the saved
 project files, recomputes embeddings for changed files and removes deleted
-files.
+files. If a directory is unreadable, the refresh removes no files, and the
+index keeps the stored data of deleted files until the directory is readable
+again. Searches leave those files out.
 
 Set up semantic search                         *straps-related-semantic-setup*
 
@@ -233,8 +265,9 @@ Semantic search stays off unless you supply all three absolute paths.
     nix build --no-link --no-write-lock-file --print-out-paths path:.#semantic
 <
    Without Nix, write an executable wrapper that runs
-   `exec python3 -I /absolute/path/to/semantic.py "$@"` with NumPy,
-   tokenizers and ONNX Runtime installed and ripgrep on `PATH`.
+   `exec python3 -I /absolute/path/to/semantic.py "$@"` with
+   Python 3.11 or newer, NumPy, tokenizers and ONNX Runtime installed and
+   ripgrep on `PATH`.
 
 2. Download the CodeRankEmbed ONNX conversion and its tokenizer from
    huggingface.co:
@@ -255,10 +288,14 @@ https://huggingface.co/nomic-ai/CodeRankEmbed/resolve/3c4b60807d71f79b43f3c43637
       tokenizer = '/absolute/path/to/tokenizer.json',
     } })
 <
-5. Check the result. Ask an ordinary top-level agent to call
-   `semantic_search` with `query = 'save related file history'`. Run
-   |:StrapsRelatedIndex| twice without edits; the second run reports
-   `"recomputed": 0` in |:messages|.
+5. Check the result. Run |:StrapsRelatedIndex| and wait for the counts in
+   |:messages|. Run it again without edits; the second run reports
+   `"recomputed": 0`. Then ask an agent to call `semantic_search` with
+   `query = 'save related file history'`.
+
+After you update straps-related, build the helper again and restart every
+open Neovim. An older helper locks the index for a whole build, which can make
+searches fail.
 
 To turn semantic search off, restart Neovim without the `semantic` option.
 
@@ -266,12 +303,15 @@ To turn semantic search off, restart Neovim without the `semantic` option.
 6. COMMANDS                                          *straps-related-commands*
 
 :StrapsRelatedIndex                                      *:StrapsRelatedIndex*
-    Preload the semantic index for saved text files under the project root,
-    in a background process. Check |:messages| for the indexed, recomputed
-    and skipped counts. Exists only when semantic search is set up.
+    Index saved text files under the project root in a background process and
+    report the result in |:messages|: the indexed, recomputed and skipped
+    counts, or the reason it did not run. It also lifts an earlier stop,
+    failure or exclusion (|straps-related-excluded|). Exists only when
+    semantic search is set up.
 
 :StrapsRelatedIndex!
-    Cancel indexing and stop refreshes until the next search or preload.
+    Stop indexing until you run |:StrapsRelatedIndex| or restart Neovim.
+    Searches keep working from the files already indexed.
 
 ==============================================================================
 7. CONFIGURATION              *straps-related-options* *straps-related-config*
@@ -285,9 +325,15 @@ limit ~
 
                                                  *straps-related-semantic-opt*
 semantic ~
-    Table with exactly the keys `helper`, `model` and `tokenizer`, each an
-    absolute path: the helper executable, the CodeRankEmbed ONNX model and
-    its tokenizer. Turns on |straps-related-semantic|. Default: not set.
+    Table with the keys `helper`, `model` and `tokenizer`, each an absolute
+    path: the helper executable, the CodeRankEmbed ONNX model and its
+    tokenizer. Turns on |straps-related-semantic|. Default: not set.
+
+                                                     *straps-related-preload*
+semantic.preload ~
+    Boolean, default `true`. Starts background indexing at the first agent
+    run in a project. With `false`, the first search or |:StrapsRelatedIndex|
+    starts it.
 
 ==============================================================================
 8. DATA AND PRIVACY             *straps-related-storage* *straps-related-data*
@@ -306,7 +352,9 @@ What stays on disk ~
   not shrink. Turns saved before this extension recorded times count from
   the first save that does.
 - Semantic index: SQLite under `stdpath('state')/straps-related/semantic`.
-  It holds file paths, hashes and vectors.
+  It holds file paths, hashes and vectors. Each project has its own database.
+  The extension does not delete the index of a project you stop using. To
+  delete all indexes, close every Neovim and delete the `semantic` directory.
 
 Treat the state directory as private data. Treat the vectors as private: they
 are derived from your file contents.
@@ -314,8 +362,12 @@ are derived from your file contents.
 What reaches the session's provider ~
 Hints and search results are part of tool results, so the session's provider
 receives them with the rest of the result: the related file paths and counts
-appended to `read_file`, and the paths and chunk start lines that
-`semantic_search` returns.
+appended to `read_file`, and the absolute file paths, chunk start lines and
+file counts that `semantic_search` returns. If indexing or a search fails, the
+result includes up to 300 bytes of the helper's error message, which can
+contain local file paths. If the helper, model or tokenizer is missing, the
+result includes its path. With semantic search on, the system prompt includes
+a short section about the tool.
 
 ==============================================================================
 9. DEVELOPMENT                                    *straps-related-development*
@@ -331,11 +383,14 @@ five global hooks, which |:StrapsRegistry| lists. If one of these names
 already holds a definition that `setup()` did not make, for example after
 you redefine it with |:StrapsEdit|, the next `setup()` fails with
 "straps-related: registry collision at" and the name. With semantic search
-on, `setup()` also defines |tool.semantic_search|.
+on, `setup()` also defines |tool.semantic_search| and
+`fn.system_prompt_layer.related`, which adds the prompt section.
 
                                                    *hook.on_run_start.related*
 hook.on_run_start.related  (ctx)
-    Starts recording the turn in an ordinary top-level session.
+    Starts recording the turn in an ordinary top-level session. With
+    |straps-related-preload| on, it also starts background indexing in any
+    session, including a subagent's.
 
                                                      *hook.after_tool.related*
 hook.after_tool.related  (name, input, result, ok, ctx)
