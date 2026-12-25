@@ -97,12 +97,11 @@ local function check_private(path, kind)
     if err and not err:find('ENOENT', 1, true) then error(err) end
     return false
   end
-  if kind == 'file' and stat.nlink == 0 then return false end
   if stat.type ~= kind or stat.uid ~= uv.getuid() or bit.band(stat.mode, 63) ~= 0
-    or (kind == 'file' and stat.nlink ~= 1) then
+    or (kind == 'file' and stat.nlink > 1) then
     error('straps-related: unsafe private path: ' .. path)
   end
-  return true
+  return kind ~= 'file' or stat.nlink ~= 0
 end
 
 local function database_path(create)

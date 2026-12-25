@@ -230,16 +230,19 @@ end)
 
 it('accepts a journal that another process is deleting', function()
   local lstat = uv.fs_lstat
-  local links = 0
+  local links, mode = 0, 33152
   uv.fs_lstat = function(path)
     if not path:find('-journal', 1, true) then return lstat(path) end
-    return { type = 'file', uid = uv.getuid(), mode = 33152, nlink = links }
+    return { type = 'file', uid = uv.getuid(), mode = mode, nlink = links }
   end
   local accepted = pcall(commit)
   links = 2
   local linked = pcall(commit)
+  links, mode = 0, 33188
+  local readable = pcall(commit)
   uv.fs_lstat = lstat
   assert.is_true(accepted)
+  assert.is_false(readable)
   assert.is_false(linked)
   assert.equals(1, raw('SELECT COUNT(*) FROM turns'))
 end)

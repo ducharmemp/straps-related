@@ -267,7 +267,7 @@ Semantic search stays off unless you supply all three absolute paths.
    Without Nix, write an executable wrapper that runs
    `exec python3 -I /absolute/path/to/semantic.py "$@"` with
    Python 3.11 or newer, NumPy, tokenizers and ONNX Runtime installed and
-   ripgrep on `PATH`.
+   ripgrep 15.2 or newer on `PATH`.
 
 2. Download the CodeRankEmbed ONNX conversion and its tokenizer from
    huggingface.co:

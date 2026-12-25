@@ -139,12 +139,18 @@ with project() as (base, root):
     for marker in ('.git', '.jj'):
         (root / marker).mkdir()
         check(set(semantic.scan(root).files) == {'outer', 'kept'})
+        (root / 'nested').mkdir()
+        (root / 'nested' / 'outer').write_text('outer')
+        check(set(semantic.scan(root / 'nested').files) == {'outer'})
+        (root / 'nested' / 'outer').unlink()
+        (root / 'nested').rmdir()
         (root / marker).rmdir()
 
 with project() as (base, root):
     touch(root / 'large', 'large\n' * 20 * 101, 0)
     touch(root / 'larger', 'larger\n' * 20 * 102, -5)
     touch(root / 'same', 'same\n' * 20 * 101, 5)
+    touch(root / 'limit', 'limit\n' * 20 * 100, 5)
     touch(root / 'gone', 'gone', 30)
     touch(root / 'old', 'old', 20)
     touch(root / 'new', 'new', 10)
@@ -158,12 +164,12 @@ with project() as (base, root):
             (root / 'gone').unlink()
         return encode(text)
     with database(base / 'index') as db:
-        check(semantic.index(db, root, '1', record) == {'indexed': 5, 'recomputed': 5, 'skipped': 1})
-    check(order == ['new', 'edited', 'large', 'same', 'larger'])
+        check(semantic.index(db, root, '1', record) == {'indexed': 6, 'recomputed': 6, 'skipped': 1})
+    check(order == ['limit', 'new', 'edited', 'large', 'same', 'larger'])
     check(stored(base / 'index')['old'] == semantic.digest(b'edited'))
     (root / 'old').write_text('again')
     with database(base / 'index') as db:
-        check(semantic.index(db, root, '1', refuse, wanted=lambda: False)['indexed'] == 4)
+        check(semantic.index(db, root, '1', refuse, wanted=lambda: False)['indexed'] == 5)
         turns = iter([True, True, False])
         (root / 'old').write_text('again\n' * 60)
         check(semantic.index(db, root, '1', encode, wanted=lambda: next(turns))['recomputed'] == 0)

@@ -56,7 +56,7 @@ def load(root, name):
 
 def listed(root):
     args = ['rg', '--no-config', '--files', '-0']
-    if not any((root / marker).exists() for marker in ('.git', '.jj')):
+    if not any((folder / marker).exists() for folder in (root, *root.parents) for marker in ('.git', '.jj')):
         args.append('--no-require-git')
     with subprocess.Popen(args, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
         listing = proc.stdout.read(LISTING_BYTES + 1)
