@@ -24,4 +24,4 @@ The store uses SQLite through LuaJIT FFI. Its private state lives under `stdpath
 
 The flake follows straps-kagi's package, overlay, Nixvim module and development shell layout. Its lock pins dependencies. Test checks invoke `bash tests/run.sh` with an explicit SQLite shared library path and the pinned Straps source. The runner isolates specs in separate Neovim processes. A second test check uses Neovim 0.11. The Nixvim check enables both plugins and starts the configured editor.
 
-Tests and packaging checks establish only the behaviors they execute. A declared check does not establish that a particular platform has passed it. Verification results and blockers belong in the implementation report.
+Tests and packaging checks establish only the behaviors they execute. A declared check does not establish that a particular platform has passed it.
