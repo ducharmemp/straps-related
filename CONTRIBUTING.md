@@ -11,7 +11,9 @@ nix flake check path:. --no-write-lock-file
 nix build path:.#default --no-link --no-write-lock-file
 ```
 
-`tests/run.sh` first runs `tests/semantic_test.py`, which needs `python3` with NumPy; the development shell provides both. It then runs every `tests/*_spec.lua` in a separate headless Neovim through Busted and nlua. The flake defines checks for its default Neovim, Neovim 0.11 and a configured Nixvim startup.
+`tests/run.sh` first runs `tests/semantic_test.py`, which needs `python3` with NumPy; the development shell provides both. It then runs every `tests/*_spec.lua` in a separate headless Neovim through Busted and nlua. The flake defines checks for its default Neovim, Neovim 0.11, Neovim nightly and a configured Nixvim startup.
+
+The `tests-nightly` check runs the same tests on the Neovim nightly that `flake.lock` pins, on every system that the flake supports. A weekly CI run uses the newest nightly.
 
 ## Build the semantic helper from a checkout
 
