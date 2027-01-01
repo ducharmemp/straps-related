@@ -37,7 +37,7 @@ session's provider.
 
 - Neovim 0.11 or newer, built with LuaJIT.
 - Straps. The flake pins the compatible Straps revision
-  `0704ecb53698debee302fe6fe0e3710ce46d6432`.
+  `e292ec864a5fffa4c90c5b565ef17818ea98738a`.
   Glob learning needs Straps with `hook.on_file_result`, which the flake pin
   includes. Older Straps versions still support saved-write learning and
   read hints.
